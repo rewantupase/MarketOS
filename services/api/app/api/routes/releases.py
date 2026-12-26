@@ -47,6 +47,7 @@ from app.schemas import (
     PullRequestCommitMap,
 )
 from app.services.funnel_analytics import funnel_counts_by_segment, sequential_funnel_counts
+from app.services.statistical_analysis import two_proportion_comparison
 
 router = APIRouter(prefix="/releases", tags=["releases"])
 
@@ -515,6 +516,9 @@ def analyze_release_impact(
     else:
         deployment_deployed_at = deployment.deployed_at.astimezone(timezone.utc)
     after_end = max(after_end, deployment_deployed_at)
+    if payload.end_at is None:
+        # Keep both sides comparable: never let an old release compare 14 days with months.
+        after_end = min(after_end, deployment_deployed_at + timedelta(days=payload.window_days))
     before_start = deployment_deployed_at - timedelta(days=payload.window_days)
     before_end = deployment_deployed_at
     after_start = deployment_deployed_at
@@ -582,6 +586,16 @@ def analyze_release_impact(
     features = list(db.scalars(select(ProductFeature).where(ProductFeature.id.in_(feature_ids))).all()) if feature_ids else []
 
     relative_change = (after_rate - before_rate) / before_rate if before_rate else None
+    comparison = (
+        two_proportion_comparison(
+            control_count=before_entered,
+            control_conversions=before_converted,
+            treatment_count=after_entered,
+            treatment_conversions=after_converted,
+        )
+        if before_entered and after_entered
+        else None
+    )
     evidence = (
         "Temporal association only: the observed before/after difference follows deployment time "
         "but does not establish causation. Small or incomplete samples require further evidence."
@@ -608,6 +622,12 @@ def analyze_release_impact(
         ),
         absolute_change=after_rate - before_rate,
         relative_change=relative_change,
+        confidence_interval_95=comparison["confidence_interval_95"] if comparison else None,
+        p_value=comparison["p_value"] if comparison else None,
+        statistically_significant=bool(comparison and comparison["statistically_significant"]),
+        sample_size_adequacy=(
+            comparison["sample_size_adequacy"] if comparison else "insufficient_for_reliable_inference"
+        ),
         related_pull_requests=prs,
         related_features=features,
         segment_before=segment_before,

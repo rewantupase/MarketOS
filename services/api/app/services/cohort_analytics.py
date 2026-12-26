@@ -33,6 +33,12 @@ def _filters(workspace_id: str, end_at: datetime, product_id: Optional[str]):
     return filters
 
 
+def _utc_day(db: Session):
+    if db.get_bind().dialect.name == "postgresql":
+        return func.date(func.timezone("UTC", ProductEvent.event_timestamp))
+    return func.date(ProductEvent.event_timestamp)
+
+
 def _week_start(value: date) -> date:
     return value - timedelta(days=value.weekday())
 
@@ -140,7 +146,7 @@ def _first_event_cohorts(
     if not cohort_by_actor:
         return []
 
-    activity_day = func.date(ProductEvent.event_timestamp).label("activity_day")
+    activity_day = _utc_day(db).label("activity_day")
     activity_filters = [
         ProductEvent.workspace_id == workspace_id,
         ProductEvent.event_timestamp >= start_at,
@@ -248,7 +254,7 @@ def registration_cohorts(
             registered_at_value = registered_at_value.replace(tzinfo=timezone.utc)
         cohort_by_actor[row.external_user_id] = _week_start(registered_at_value.date())
 
-    activity_day = func.date(ProductEvent.event_timestamp).label("activity_day")
+    activity_day = _utc_day(db).label("activity_day")
     activity_filters = [
         ProductEvent.workspace_id == workspace_id,
         ProductEvent.event_timestamp >= start_at,
@@ -275,3 +281,95 @@ def registration_cohorts(
         end_at=end_at,
         cohort_periods=cohort_periods,
     )
+
+
+def segment_retention(
+    db: Session,
+    *,
+    workspace_id: str,
+    product_id: str,
+    start_at: datetime,
+    end_at: datetime,
+    dimension: Optional[str],
+    filters: dict[str, str],
+    feature_keys: Sequence[str] = (),
+    horizon_days: int = 14,
+) -> dict:
+    """Return rate of newly seen users, earlier against more recent, by first-event dimension.
+
+    Only users with a full observation horizon are counted, so recent users can't look
+    artificially worse. A user returns when any event happens 1 to `horizon_days` days later.
+    """
+    from app.services.statistical_analysis import holm_adjust, two_proportion_comparison
+
+    scope = _filters(workspace_id, end_at, product_id)
+    if feature_keys:
+        scope.append(ProductEvent.properties["feature_key"].as_string().in_(feature_keys))
+    actor_type, actor_id = _actor_type(), _actor_id()
+    ranked = (
+        select(
+            actor_type.label("actor_type"), actor_id.label("actor_id"),
+            ProductEvent.event_timestamp.label("first_at"),
+            *(getattr(ProductEvent, name).label(name) for name in {*filters, *([dimension] if dimension else [])}),
+            func.row_number().over(
+                partition_by=(actor_type, actor_id), order_by=(ProductEvent.event_timestamp, ProductEvent.id)
+            ).label("position"),
+        )
+        .where(*scope)
+        .subquery("ranked_first_events")
+    )
+    last_eligible = end_at - timedelta(days=horizon_days)
+    conditions = [ranked.c.position == 1, ranked.c.first_at >= start_at, ranked.c.first_at <= last_eligible]
+    conditions += [ranked.c[name] == value for name, value in filters.items()]
+    first_seen: dict[tuple[str, str], tuple[datetime, Optional[str]]] = {}
+    for row in db.execute(select(ranked).where(*conditions)):
+        at = row.first_at.replace(tzinfo=timezone.utc) if row.first_at.tzinfo is None else row.first_at
+        first_seen[(row.actor_type, row.actor_id)] = (at, row._mapping[dimension] if dimension else "selected segment")
+
+    returned: set[tuple[str, str]] = set()
+    if first_seen:
+        for kind, identifier, raw in db.execute(
+            select(actor_type, actor_id, ProductEvent.event_timestamp)
+            .where(*scope, ProductEvent.event_timestamp >= start_at).execution_options(yield_per=5000)
+        ):
+            entry = first_seen.get((kind, identifier))
+            if entry is None:
+                continue
+            at = raw.replace(tzinfo=timezone.utc) if raw.tzinfo is None else raw
+            if timedelta(days=1) <= at - entry[0] <= timedelta(days=horizon_days):
+                returned.add((kind, identifier))
+    midpoint = start_at + (last_eligible - start_at) / 2
+    cells: dict[Optional[str], dict[str, list[int]]] = defaultdict(lambda: {"earlier": [0, 0], "recent": [0, 0]})
+    overall = {"earlier": [0, 0], "recent": [0, 0]}
+    for actor, (at, value) in first_seen.items():
+        half = "earlier" if at < midpoint else "recent"
+        for cell in (cells[value][half], overall[half]):
+            cell[0] += 1
+            cell[1] += actor in returned
+
+    def summarize(name: Optional[str], halves: dict[str, list[int]]) -> dict:
+        early, recent = halves["earlier"], halves["recent"]
+        tested = (
+            two_proportion_comparison(control_count=early[0], control_conversions=early[1],
+                                      treatment_count=recent[0], treatment_conversions=recent[1])
+            if early[0] and recent[0] else None
+        )
+        return {
+            "segment": name if name is not None else "Unknown",
+            "earlier": {"users": early[0], "returned": early[1], "rate": early[1] / early[0] if early[0] else None},
+            "recent": {"users": recent[0], "returned": recent[1], "rate": recent[1] / recent[0] if recent[0] else None},
+            "change": tested["absolute_uplift"] if tested else None,
+            "p_value": tested["p_value"] if tested else None,
+            "reliable": bool(tested) and min(early[0], recent[0]) >= 30,
+        }
+
+    rows = [summarize(name, halves) for name, halves in cells.items()]
+    testable = [row for row in rows if row["reliable"]]
+    for row, adjusted in zip(testable, holm_adjust([row["p_value"] for row in testable])):
+        row["adjusted_p_value"] = adjusted
+        row["statistically_significant"] = adjusted < 0.05
+    rows.sort(key=lambda row: (not row["reliable"], row["change"] if row["change"] is not None else 0))
+    return {
+        "dimension": dimension, "horizon_days": horizon_days, "midpoint": midpoint.isoformat(),
+        "overall": summarize("all", overall) if first_seen else None, "segments": rows[:25] if first_seen else [],
+    }

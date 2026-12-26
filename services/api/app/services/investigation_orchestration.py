@@ -8,6 +8,7 @@ from app.models import (
     Deployment,
     DeploymentEnvironment,
     DeploymentStatus,
+    Experiment,
     FeedbackRecord,
     ProductEvent,
     ProductFeature,
@@ -26,7 +27,11 @@ from app.services.cohort_analytics import (
     first_activity_cohorts,
     first_purchase_cohorts,
     registration_cohorts,
+    segment_retention,
 )
+from app.services.diagnostics import production_deployments
+from app.services.experiment_analysis import build_experiment_report, stored_outcomes
+from app.services.statistical_analysis import MINIMUM_SAMPLE, chi_square_test, two_proportion_comparison
 from app.services.funnel_analytics import (
     funnel_counts_by_segment,
     sequential_funnel_counts,
@@ -96,10 +101,8 @@ def _validate_plan(
         questions.append("Which supported metric should be investigated?")
     if (period.end_at.date() - period.start_at.date()).days > MAX_INVESTIGATION_DAYS:
         questions.append("Please narrow the requested date range to one year or less.")
-    if any(metric == "experiment_uplift" for metric in intent.metrics):
-        questions.append(
-            "Experiment records do not contain arm-level outcomes. Provide verified control and treatment counts, or select a database-backed metric."
-        )
+    if "experiment_uplift" in intent.metrics and not intent.experiment_keys:
+        questions.append("Which registered experiment should be analysed?")
     event_metrics = {"event_count", "unique_users", "anomaly_activity"}
     funnel_metrics = {"funnel_conversion", "segment_conversion", "release_impact"}
     if event_metrics.intersection(intent.metrics) and not intent.event_names:
@@ -122,16 +125,23 @@ def _validate_plan(
     if "release_impact" in intent.metrics and not intent.release_ids:
         questions.append("Which catalogued release should be compared before and after deployment?")
     if intent.segments:
-        if len(intent.segments) > 1:
-            questions.append("Run one segment dimension at a time so results remain attributable.")
+        dimensions = [segment.dimension for segment in intent.segments]
+        if len(set(dimensions)) != len(dimensions):
+            questions.append("Each segment dimension can be used once. Which value should be kept?")
+        if sum(segment.value is None for segment in intent.segments) > 1 and intent.metrics != ["cohort_retention"]:
+            questions.append("Break results down by one dimension at a time so they remain attributable.")
         if any(segment.dimension not in SEGMENT_DIMENSIONS for segment in intent.segments):
             questions.append("One or more requested segment dimensions are unsupported.")
         if event_metrics.intersection(intent.metrics) and any(
             segment.value is None for segment in intent.segments
         ):
             questions.append("Specify a segment value for event counts, or request a funnel segment breakdown.")
-    if "cohort_retention" in intent.metrics and intent.segments:
-        questions.append("The cohort service cannot apply an additional segment filter; run the cohort without a segment.")
+    if "cohort_retention" in intent.metrics and intent.segments and set(intent.cohorts) != {"first_activity"}:
+        questions.append("Retention by segment is available for first-activity cohorts only. Use that definition?")
+    if "experiment_uplift" in intent.metrics and intent.segments:
+        questions.append("Experiment outcomes are stored per arm, not per user segment. Remove the segment to continue.")
+    if "release_impact" in intent.metrics and any(segment.value is None for segment in intent.segments):
+        questions.append("Release comparisons need specific segment values, for example Android rather than all operating systems.")
     if "negative_feedback_volume" in intent.metrics and intent.segments:
         questions.append("Feedback records do not contain the requested typed segment dimensions.")
     if "release_impact" in intent.metrics and selected_feature_keys:
@@ -168,8 +178,10 @@ def _evidence(
     label: str,
     value: dict[str, Any],
     reference_ids: Optional[list[str]] = None,
+    definition: Optional[dict[str, Any]] = None,
 ) -> InvestigationEvidence:
     return InvestigationEvidence(
+        definition=definition or {},
         source=source,
         metric=metric,
         label=label,
@@ -187,7 +199,9 @@ def _value_has_observations(source: str, value: dict[str, Any]) -> bool:
     if source == "feedback":
         return bool(value.get("total_records", 0) or value.get("record_count", 0))
     if source == "cohorts":
-        return bool(value.get("cohorts"))
+        return bool(value.get("cohorts") or value.get("segments"))
+    if source == "experiments":
+        return bool(value.get("comparisons"))
     if source == "releases":
         return bool(value.get("before", {}).get("entered_users") or value.get("after", {}).get("entered_users"))
     return False
@@ -276,6 +290,17 @@ def _run_feedback_metric(
     )
     negative_filters = [*filters, FeedbackRecord.sentiment == "negative"]
     total = int(db.scalar(select(func.count()).select_from(FeedbackRecord).where(*negative_filters)) or 0)
+
+    def breakdown(column) -> list[dict[str, Any]]:
+        negative = func.sum(case((FeedbackRecord.sentiment == "negative", 1), else_=0))
+        return [
+            {"name": name or "unassigned", "negative": int(count or 0), "total": int(records)}
+            for name, count, records in db.execute(
+                select(column, negative, func.count()).where(*filters).group_by(column)
+                .order_by(negative.desc(), column).limit(10)
+            )
+        ]
+
     references = db.scalars(
         select(FeedbackRecord.id)
         .where(*negative_filters)
@@ -289,6 +314,8 @@ def _run_feedback_metric(
         {
             "record_count": total,
             "total_records": total_records,
+            "by_feature": breakdown(FeedbackRecord.feature_key),
+            "by_topic": breakdown(FeedbackRecord.primary_topic),
             "period_start": period.start_at.isoformat(),
             "period_end": period.end_at.isoformat(),
         },
@@ -306,8 +333,9 @@ def _run_funnel_metric(
     period: InvestigationTimeRange,
 ) -> list[InvestigationEvidence]:
     evidence = []
-    segment = intent.segments[0] if intent.segments else None
-    if segment is not None and segment.value is None:
+    segment = next((item for item in intent.segments if item.value is None), None)
+    entry_filters = {item.dimension: item.value for item in intent.segments if item.value is not None}
+    if segment is not None:
         grouped = funnel_counts_by_segment(
             db,
             workspace_id=workspace_id,
@@ -317,6 +345,7 @@ def _run_funnel_metric(
             end_at=period.end_at,
             product_id=product_id,
             feature_keys=feature_keys,
+            entry_filters=entry_filters,
         )
         if "funnel_conversion" in intent.metrics or "segment_conversion" in intent.metrics:
             for value, counts in grouped:
@@ -342,6 +371,13 @@ def _run_funnel_metric(
                         },
                     )
                 )
+            sized = [item for item in evidence if item.value["entered_users"] >= MINIMUM_SAMPLE]
+            if len(sized) >= 2:
+                test = chi_square_test([(item.value["entered_users"], item.value["converted_users"]) for item in sized])
+                evidence.append(_evidence(
+                    "events", "segment_difference", "Test for any difference between the groups",
+                    {**test, "groups_compared": len(sized), "minimum_group_size": MINIMUM_SAMPLE},
+                ))
         return evidence
 
     counts = sequential_funnel_counts(
@@ -351,9 +387,7 @@ def _run_funnel_metric(
         start_at=period.start_at,
         end_at=period.end_at,
         product_id=product_id,
-        entry_dimension=segment.dimension if segment else None,
-        entry_value=segment.value if segment else None,
-        entry_is_null=segment is not None and segment.value is None,
+        entry_filters=entry_filters,
         feature_keys=feature_keys,
     )
     entered, converted = counts[0], counts[-1]
@@ -372,11 +406,7 @@ def _run_funnel_metric(
                 "conversion_rate": converted / entered if entered else None,
                 "period_start": period.start_at.isoformat(),
                 "period_end": period.end_at.isoformat(),
-                "segment": (
-                    {"dimension": segment.dimension, "value": segment.value}
-                    if segment
-                    else None
-                ),
+                "segment": entry_filters or None,
             },
         )
     )
@@ -398,6 +428,23 @@ def _run_cohort_metrics(
         "first_purchase": first_purchase_cohorts,
     }
     evidence = []
+    if intent.segments:
+        breakdowns = [item.dimension for item in intent.segments if item.value is None] or [None]
+        filters = {item.dimension: item.value for item in intent.segments if item.value is not None}
+        return [
+            _evidence(
+                "cohorts", "cohort_retention",
+                f"14-day return rate by {breakdown.replace('_', ' ')}" if breakdown else "14-day return rate for the segment",
+                segment_retention(
+                    db, workspace_id=workspace_id, product_id=product_id, start_at=period.start_at, end_at=period.end_at,
+                    dimension=breakdown, filters=filters, feature_keys=feature_keys,
+                ),
+                definition={"function": "segment_retention", "dimension": breakdown, "segment": filters or None,
+                            "retained": "any event 1 to 14 days after the first ever event",
+                            "earlier_vs_recent": "first half against second half of fully observed new users"},
+            )
+            for breakdown in breakdowns
+        ]
     for definition in intent.cohorts:
         cohorts = cohort_services[definition](
             db,
@@ -491,6 +538,16 @@ def _run_anomaly_metric(
         )
         for item in anomaly_data
     ]
+    nearby = [
+        {"version": release.version, "release_name": release.name, "deployed_at": deployment.deployed_at.isoformat(),
+         "anomaly_day": item["day"].isoformat(), "deployment_id": deployment.id}
+        for item in anomaly_data[:10]
+        for deployment, release in production_deployments(
+            db, workspace_id=workspace_id, product_id=product_id,
+            start_at=datetime.combine(item["day"], time.min, timezone.utc) - timedelta(days=2),
+            end_at=datetime.combine(item["day"], time.max, timezone.utc),
+        )
+    ]
     return (
         _evidence(
             "events",
@@ -502,7 +559,9 @@ def _run_anomaly_metric(
                 "anomaly_count": len(findings),
                 "rolling_window_days": 7,
                 "z_threshold": 3.0,
+                "deployments_within_two_days_before": nearby,
             },
+            [f"deployment:{item['deployment_id']}" for item in nearby],
         ),
         findings,
     )
@@ -526,6 +585,7 @@ def _run_release_impact(
         else 14
     )
     window_days = requested_window_days
+    entry_filters = {item.dimension: item.value for item in intent.segments if item.value is not None}
     if window_days > 90:
         return [], ["Release comparisons are limited to 90 days on each side."]
     for release_id in intent.release_ids:
@@ -572,7 +632,7 @@ def _run_release_impact(
             after_end = period.end_at
         else:
             before_start = deployed_at - timedelta(days=window_days)
-            after_end = deployed_at + timedelta(days=window_days)
+            after_end = min(deployed_at + timedelta(days=window_days), datetime.now(timezone.utc))
         before_counts = sequential_funnel_counts(
             db,
             workspace_id=workspace_id,
@@ -581,6 +641,7 @@ def _run_release_impact(
             end_at=deployed_at,
             product_id=product_id,
             feature_keys=feature_keys,
+            entry_filters=entry_filters,
         )
         after_counts = sequential_funnel_counts(
             db,
@@ -590,11 +651,23 @@ def _run_release_impact(
             end_at=after_end,
             product_id=product_id,
             feature_keys=feature_keys,
+            entry_filters=entry_filters,
         )
         before_entered, before_converted = before_counts[0], before_counts[-1]
         after_entered, after_converted = after_counts[0], after_counts[-1]
         before_rate = before_converted / before_entered if before_entered else None
         after_rate = after_converted / after_entered if after_entered else None
+        comparison = None
+        if before_entered and after_entered:
+            tested = two_proportion_comparison(
+                control_count=before_entered, control_conversions=before_converted,
+                treatment_count=after_entered, treatment_conversions=after_converted,
+            )
+            comparison = {
+                key: tested[key]
+                for key in ("absolute_uplift", "relative_uplift", "confidence_interval_95", "p_value",
+                            "statistically_significant", "sample_size_adequacy")
+            }
         evidence.append(
             _evidence(
                 "releases",
@@ -606,6 +679,8 @@ def _run_release_impact(
                     "version": release.version,
                     "deployment_id": deployment.id,
                     "deployed_at": deployed_at.isoformat(),
+                    "segment": entry_filters or None,
+                    "comparison": comparison,
                     "before": {
                         "start_at": before_start.isoformat(),
                         "end_at": deployed_at.isoformat(),
@@ -628,6 +703,31 @@ def _run_release_impact(
     return evidence, clarifications
 
 
+def _run_experiment_metric(
+    db: Session, *, workspace_id: str, product_id: str, experiment_keys: Sequence[str]
+) -> tuple[list[InvestigationEvidence], list[str]]:
+    evidence, clarifications = [], []
+    for key in experiment_keys:
+        experiment = db.scalar(select(Experiment).where(
+            Experiment.workspace_id == workspace_id, Experiment.product_id == product_id, Experiment.experiment_key == key))
+        if experiment is None:
+            clarifications.append("The selected experiment is unavailable for this product.")
+            continue
+        outcomes = stored_outcomes(db, experiment)
+        try:
+            report = build_experiment_report(experiment, outcomes)
+        except ValueError as exc:
+            clarifications.append(f"{experiment.name}: {exc} Record its outcomes on the Experiments page, then ask again.")
+            continue
+        evidence.append(_evidence(
+            "experiments", "experiment_uplift", f"{experiment.name} on {report['metric'].replace('_', ' ')}", report,
+            [f"experiment:{experiment.id}"],
+            {"function": "stored arm outcomes, two-proportion or Fisher exact test", "experiment_key": key,
+             "metric": report["metric"], "correction": report["correction"]},
+        ))
+    return evidence, clarifications
+
+
 def run_parameterized_investigation(
     db: Session,
     *,
@@ -637,7 +737,13 @@ def run_parameterized_investigation(
     intent: InvestigationQuestionIntent,
     features: Sequence[ProductFeature],
     allowed_event_names: set[str],
+    diagnostic: bool = False,
 ) -> InvestigationRunResponse:
+    """Validate the plan and run the descriptive metrics.
+
+    With diagnostic=True the funnel and release comparison are left to the diagnostic stage,
+    which computes them over one shared population.
+    """
     now = datetime.now(timezone.utc)
     period_source = "model_interpreted" if intent.time_range else "default_last_30_days"
     period = intent.time_range or InvestigationTimeRange(
@@ -685,7 +791,15 @@ def run_parameterized_investigation(
                 period=period,
             )
         )
-    if {"funnel_conversion", "segment_conversion"}.intersection(intent.metrics):
+    if "experiment_uplift" in intent.metrics:
+        experiment_evidence, experiment_questions = _run_experiment_metric(
+            db, workspace_id=workspace_id, product_id=product_id, experiment_keys=intent.experiment_keys)
+        evidence.extend(experiment_evidence)
+        if experiment_questions:
+            return _clarification_response(
+                product_id=product_id, question=question, intent=intent, period=period,
+                period_source=period_source, questions=experiment_questions)
+    if not diagnostic and {"funnel_conversion", "segment_conversion"}.intersection(intent.metrics):
         evidence.extend(
             _run_funnel_metric(
                 db,
@@ -719,7 +833,7 @@ def run_parameterized_investigation(
         )
         evidence.append(anomaly_evidence)
         statistical_findings.extend(findings)
-    if "release_impact" in intent.metrics:
+    if not diagnostic and "release_impact" in intent.metrics:
         release_evidence, release_questions = _run_release_impact(
             db,
             workspace_id=workspace_id,
@@ -746,6 +860,12 @@ def run_parameterized_investigation(
         "Model-generated hypotheses are not evaluated by this workflow; no causal conclusions are produced.",
         "Aggregate event and cohort results do not expose every contributing record ID.",
     ]
+    for index, item in enumerate(evidence, start=1):
+        item.id = f"E{index}"
+        item.definition = {
+            "function": item.metric, "from": period.start_at.isoformat(), "to": period.end_at.isoformat(),
+            "feature_keys": feature_keys or None, **item.definition,
+        }
     has_observations = any(_metric_has_observations(item) for item in evidence) or bool(statistical_findings)
     return InvestigationRunResponse(
         status="completed" if has_observations else "insufficient_evidence",

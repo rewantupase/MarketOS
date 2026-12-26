@@ -112,6 +112,8 @@ def iter_shop_ease_events(
             if session_number:
                 session_day_offset += rng.randint(1, 8)
             session_start = first_session_start + timedelta(days=session_day_offset)
+            if session_number and session_start > reference_time:
+                break  # Never emit events that haven't happened yet.
             user_type = "new" if session_number == 0 else "returning"
             steps = ["app_opened"]
             steps.extend(["product_viewed"] * rng.choices((1, 2, 3), weights=(0.68, 0.25, 0.07), k=1)[0])

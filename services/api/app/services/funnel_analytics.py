@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Optional, Sequence
 
-from sqlalchemy import and_, case, func, literal, or_, select
+from sqlalchemy import and_, case, false, func, literal, select, true
 from sqlalchemy.orm import Session
 
 from app.models import ProductEvent
@@ -49,8 +49,23 @@ def _filters(
     return conditions
 
 
-def _count_rows(db: Session, statement) -> int:
-    return int(db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
+def _step_times(events, steps: Sequence[str], partition: Sequence[str], entry_column: str):
+    """Add step_1..step_n: when each partition reached each step, in order, or NULL.
+
+    Each step is the earliest matching event strictly after the previous step. This is one sort
+    over the filtered events. Chained self-joins give the same answer but degrade to nested loops
+    whenever PostgreSQL's row estimates are off, for example right after a bulk load.
+    """
+    current = events
+    for index, event_name in enumerate(steps, start=1):
+        columns = current.c
+        reached = columns.event_name == event_name
+        reached = (reached & columns[entry_column]) if index == 1 else (reached & (columns.event_timestamp > columns[f"step_{index - 1}"]))
+        current = select(
+            *columns,
+            func.min(case((reached, columns.event_timestamp))).over(partition_by=[columns[name] for name in partition]).label(f"step_{index}"),
+        ).subquery(f"funnel_step_{index}")
+    return current
 
 
 def sequential_funnel_counts(
@@ -65,60 +80,31 @@ def sequential_funnel_counts(
     entry_value: Optional[str] = None,
     entry_is_null: bool = False,
     feature_keys: Optional[Sequence[str]] = None,
+    entry_filters: Optional[dict[str, str]] = None,
 ) -> list[int]:
-    filters = _filters(workspace_id, start_at, end_at, product_id, feature_keys)
-    actor_type = _actor_type()
-    actor_id = _actor_id()
-    first_step_conditions = [*filters, ProductEvent.event_name == steps[0]]
+    entry_conditions = []
     if entry_dimension is not None:
         if entry_dimension not in SEGMENT_DIMENSIONS:
             raise ValueError(f"Unsupported segment dimension: {entry_dimension}")
         segment_column = getattr(ProductEvent, entry_dimension)
-        first_step_conditions.append(
-            segment_column.is_(None) if entry_is_null else segment_column == entry_value
-        )
+        entry_conditions.append(segment_column.is_(None) if entry_is_null else segment_column == entry_value)
+    for dimension, value in (entry_filters or {}).items():
+        if dimension not in SEGMENT_DIMENSIONS:
+            raise ValueError(f"Unsupported segment dimension: {dimension}")
+        entry_conditions.append(getattr(ProductEvent, dimension) == value)
 
-    first_step = (
-        select(
-            actor_type.label("actor_type"),
-            actor_id.label("actor_id"),
-            func.min(ProductEvent.event_timestamp).label("step_at"),
-            func.min(ProductEvent.event_timestamp).label("funnel_start"),
-        )
-        .where(*first_step_conditions)
-        .group_by(actor_type, actor_id)
-        .subquery("funnel_step_1")
-    )
-    counts = [_count_rows(db, select(first_step.c.actor_id))]
-    current = first_step
-
-    for step_index, event_name in enumerate(steps[1:], start=2):
-        event_actor_type = _actor_type()
-        event_actor_id = _actor_id()
-        actor_match = and_(
-            current.c.actor_type == event_actor_type,
-            current.c.actor_id == event_actor_id,
-        )
-        next_step = (
-            select(
-                current.c.actor_type.label("actor_type"),
-                current.c.actor_id.label("actor_id"),
-                func.min(ProductEvent.event_timestamp).label("step_at"),
-                current.c.funnel_start.label("funnel_start"),
-            )
-            .select_from(current.join(ProductEvent, actor_match))
-            .where(
-                *_filters(workspace_id, start_at, end_at, product_id, feature_keys),
-                ProductEvent.event_name == event_name,
-                ProductEvent.event_timestamp > current.c.step_at,
-            )
-            .group_by(current.c.actor_type, current.c.actor_id, current.c.funnel_start)
-            .subquery(f"funnel_step_{step_index}")
-        )
-        counts.append(_count_rows(db, select(next_step.c.actor_id)))
-        current = next_step
-
-    return counts
+    events = select(
+        _actor_type().label("actor_type"), _actor_id().label("actor_id"), ProductEvent.event_name, ProductEvent.event_timestamp,
+        # Segments describe the entry event only. CASE keeps an unknown (NULL) dimension out.
+        case((and_(true(), *entry_conditions), true()), else_=false()).label("is_entry"),
+    ).where(
+        *_filters(workspace_id, start_at, end_at, product_id, feature_keys), ProductEvent.event_name.in_(set(steps)),
+    ).subquery("funnel_events")
+    timed = _step_times(events, steps, ("actor_type", "actor_id"), "is_entry")
+    names = [f"step_{index}" for index in range(1, len(steps) + 1)]
+    actors = select(*(func.max(timed.c[name]).label(name) for name in names)).group_by(
+        timed.c.actor_type, timed.c.actor_id).subquery("funnel_actors")
+    return [int(value) for value in db.execute(select(*(func.count(actors.c[name]) for name in names))).one()]
 
 
 def daily_sequential_funnel_counts(
@@ -135,80 +121,19 @@ def daily_sequential_funnel_counts(
         if db.get_bind().dialect.name == "postgresql"
         else func.date(ProductEvent.event_timestamp)
     )
-    first_filters = [
-        ProductEvent.workspace_id == workspace_id,
-        ProductEvent.event_timestamp >= start_at,
-        ProductEvent.event_timestamp <= end_at,
-        ProductEvent.event_name == steps[0],
-    ]
-    if product_id is not None:
-        first_filters.append(ProductEvent.product_id == product_id)
-
-    actor_type = _actor_type()
-    actor_id = _actor_id()
-    first_step = (
-        select(
-            actor_type.label("actor_type"),
-            actor_id.label("actor_id"),
-            day_expression.label("day"),
-            func.min(ProductEvent.event_timestamp).label("step_at"),
-        )
-        .where(*first_filters)
-        .group_by(actor_type, actor_id, day_expression)
-        .subquery("daily_funnel_step_1")
-    )
-    current_step = first_step
-    for step_index, event_name in enumerate(steps[1:], start=2):
-        next_day = (
-            func.date(func.timezone("UTC", ProductEvent.event_timestamp))
-            if db.get_bind().dialect.name == "postgresql"
-            else func.date(ProductEvent.event_timestamp)
-        )
-        actor_match = and_(
-            current_step.c.actor_type == _actor_type(),
-            current_step.c.actor_id == _actor_id(),
-            current_step.c.day == next_day,
-        )
-        next_filters = [
-            ProductEvent.workspace_id == workspace_id,
-            ProductEvent.event_timestamp >= start_at,
-            ProductEvent.event_timestamp <= end_at,
-            ProductEvent.event_name == event_name,
-            ProductEvent.event_timestamp > current_step.c.step_at,
-        ]
-        if product_id is not None:
-            next_filters.append(ProductEvent.product_id == product_id)
-        current_step = (
-            select(
-                current_step.c.actor_type.label("actor_type"),
-                current_step.c.actor_id.label("actor_id"),
-                current_step.c.day.label("day"),
-                func.min(ProductEvent.event_timestamp).label("step_at"),
-            )
-            .select_from(current_step.join(ProductEvent, actor_match))
-            .where(*next_filters)
-            .group_by(current_step.c.actor_type, current_step.c.actor_id, current_step.c.day)
-            .subquery(f"daily_funnel_step_{step_index}")
-        )
-
-    entrants = (
-        select(first_step.c.day.label("day"), func.count().label("entered_users"))
-        .group_by(first_step.c.day)
-        .subquery("daily_funnel_entrants")
-    )
-    conversions = (
-        select(current_step.c.day.label("day"), func.count().label("converted_users"))
-        .group_by(current_step.c.day)
-        .subquery("daily_funnel_conversions")
-    )
+    filters = _filters(workspace_id, start_at, end_at, product_id)
+    events = select(
+        _actor_type().label("actor_type"), _actor_id().label("actor_id"), day_expression.label("day"),
+        ProductEvent.event_name, ProductEvent.event_timestamp, true().label("is_entry"),
+    ).where(*filters, ProductEvent.event_name.in_(set(steps))).subquery("funnel_events")
+    timed = _step_times(events, steps, ("actor_type", "actor_id", "day"), "is_entry")
+    actors = select(
+        timed.c.day, func.max(timed.c.step_1).label("entered"), func.max(timed.c[f"step_{len(steps)}"]).label("converted"),
+    ).group_by(timed.c.day, timed.c.actor_type, timed.c.actor_id).subquery("funnel_actors")
     rows = db.execute(
         select(
-            entrants.c.day,
-            entrants.c.entered_users,
-            func.coalesce(conversions.c.converted_users, 0).label("converted_users"),
-        )
-        .outerjoin(conversions, entrants.c.day == conversions.c.day)
-        .order_by(entrants.c.day)
+            actors.c.day, func.count(actors.c.entered).label("entered_users"), func.count(actors.c.converted).label("converted_users"),
+        ).group_by(actors.c.day).having(func.count(actors.c.entered) > 0).order_by(actors.c.day)
     ).all()
     return [
         (
@@ -230,16 +155,21 @@ def funnel_counts_by_segment(
     end_at: datetime,
     product_id: Optional[str] = None,
     feature_keys: Optional[Sequence[str]] = None,
+    entry_filters: Optional[dict[str, str]] = None,
 ) -> list[tuple[Optional[str], list[int]]]:
     if dimension not in SEGMENT_DIMENSIONS:
         raise ValueError(f"Unsupported segment dimension: {dimension}")
 
     segment_column = getattr(ProductEvent, dimension)
+    other_conditions = [
+        getattr(ProductEvent, name) == value for name, value in (entry_filters or {}).items()
+    ]
     values = db.scalars(
         select(segment_column)
         .where(
             *_filters(workspace_id, start_at, end_at, product_id, feature_keys),
             ProductEvent.event_name == steps[0],
+            *other_conditions,
         )
         .distinct()
         .order_by(segment_column)
@@ -262,6 +192,7 @@ def funnel_counts_by_segment(
                 entry_value=value,
                 entry_is_null=value is None,
                 feature_keys=feature_keys,
+                entry_filters=entry_filters,
             ),
         )
         for value in values

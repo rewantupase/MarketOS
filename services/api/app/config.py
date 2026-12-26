@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Optional
 
-from pydantic import AliasChoices, Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,13 +24,31 @@ class Settings(BaseSettings):
         default="http://localhost:5173",
         validation_alias=AliasChoices("MARKETOS_CORS_ORIGINS", "CORS_ORIGINS"),
     )
-    llm_provider: str = Field(default="gemini", validation_alias="LLM_PROVIDER")
+    llm_provider: str = Field(default="auto", validation_alias="LLM_PROVIDER")
     gemini_api_key: Optional[SecretStr] = Field(default=None, validation_alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-2.5-flash", validation_alias="GEMINI_MODEL")
     llm_timeout_seconds: float = Field(default=20.0, gt=0, le=120, validation_alias="LLM_TIMEOUT_SECONDS")
     llm_max_retries: int = Field(default=2, ge=0, le=5, validation_alias="LLM_MAX_RETRIES")
 
+    demo_mode: bool = Field(default=False, validation_alias="MARKETOS_DEMO_MODE")
+    web_dist_dir: Optional[str] = Field(default=None, validation_alias="MARKETOS_WEB_DIST")
+    rate_limit_enabled: bool = Field(default=True, validation_alias="MARKETOS_RATE_LIMIT")
+
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    @field_validator("gemini_api_key", mode="before")
+    @classmethod
+    def blank_secret_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("database_url")
+    @classmethod
+    def use_psycopg_driver(cls, value: str) -> str:
+        """Hosts such as Render and Heroku hand out driverless postgres:// URLs."""
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value.removeprefix(prefix)
+        return value
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -42,8 +60,8 @@ class Settings(BaseSettings):
             self.jwt_secret == "change-this-in-production" or len(self.jwt_secret) < 32
         ):
             raise ValueError("Set MARKETOS_JWT_SECRET to a random value of at least 32 characters in production")
-        if self.llm_provider != "gemini":
-            raise ValueError("LLM_PROVIDER must be 'gemini'; no other provider is configured")
+        if self.llm_provider not in ("auto", "gemini", "rules"):
+            raise ValueError("LLM_PROVIDER must be 'auto', 'gemini' or 'rules'")
         return self
 
 

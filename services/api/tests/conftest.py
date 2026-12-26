@@ -1,5 +1,7 @@
 import os
 
+os.environ["MARKETOS_RATE_LIMIT"] = "false"  # test_operations.py covers the limiter
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine

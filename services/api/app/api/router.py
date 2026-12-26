@@ -8,6 +8,8 @@ from app.api.routes.products import router as products_router
 from app.api.routes.releases import router as releases_router
 from app.api.routes.feedback import router as feedback_router
 from app.api.routes.experiments import router as experiments_router
+from app.api.routes.insights import router as insights_router
+from app.api.routes.integrations import router as integrations_router
 from app.api.routes.investigations import router as investigations_router
 
 api_router = APIRouter()
@@ -20,3 +22,5 @@ api_router.include_router(releases_router)
 api_router.include_router(feedback_router)
 api_router.include_router(experiments_router)
 api_router.include_router(investigations_router)
+api_router.include_router(insights_router)
+api_router.include_router(integrations_router)

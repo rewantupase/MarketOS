@@ -1,10 +1,12 @@
 import asyncio
-from typing import Optional, Protocol
+import json
+from typing import Any, Optional, Protocol
 from urllib.parse import quote
 
 import httpx
 
 from app.config import get_settings
+from app.services.local_interpreter import INTERPRETER_NAME, interpret_locally
 
 
 class LLMProviderError(RuntimeError):
@@ -114,9 +116,29 @@ class MockLLMProvider:
         return self.response
 
 
+class LocalRulesProvider:
+    """Built-in interpreter used when no external model is configured."""
+
+    name = INTERPRETER_NAME
+
+    def interpret(self, question: str, context: dict[str, Any]) -> str:
+        return json.dumps(interpret_locally(question, context))
+
+    async def generate_json(self, *, system_instruction: str, user_prompt: str) -> str:
+        raise LLMConfigurationError("The built-in interpreter only interprets investigation questions.")
+
+
+def provider_name(provider: LLMProvider) -> str:
+    if isinstance(provider, GeminiProvider):
+        return provider.model
+    return getattr(provider, "name", type(provider).__name__)
+
+
 def get_llm_provider() -> LLMProvider:
     settings = get_settings()
-    if settings.llm_provider != "gemini":
+    if settings.llm_provider == "rules" or (settings.llm_provider == "auto" and settings.gemini_api_key is None):
+        return LocalRulesProvider()
+    if settings.llm_provider not in ("auto", "gemini"):
         raise LLMConfigurationError(f"Unsupported LLM_PROVIDER: {settings.llm_provider}")
     api_key = (
         settings.gemini_api_key.get_secret_value()

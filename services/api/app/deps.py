@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+import hashlib
+from datetime import datetime, timedelta, timezone
 from typing import NoReturn, Optional
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, Response, status
@@ -8,8 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.csrf import ACCESS_COOKIE_NAME, require_cookie_csrf
 from app.database import get_db
-from app.models import User, Workspace, WorkspaceMember
-from app.models import AuthSession
+from app.models import ApiKey, AuthSession, User, Workspace, WorkspaceMember
 from app.security import decode_access_token_claims
 
 
@@ -104,4 +104,28 @@ def require_workspace_editor(
     )
     if membership is None or membership.role not in (WorkspaceRole.owner, WorkspaceRole.admin, WorkspaceRole.analyst):
         raise HTTPException(status_code=403, detail="Analyst or higher workspace role required")
+    return workspace
+
+
+def ingestion_workspace(
+    request: Request,
+    response: Response,
+    api_key: Optional[str] = Header(default=None, alias="X-MarketOS-Key"),
+    authorization: Optional[str] = Header(default=None),
+    access_cookie: Optional[str] = Cookie(default=None, alias="marketos_access_token"),
+    db: Session = Depends(get_db),
+) -> Workspace:
+    """Accept a workspace API key, or a signed-in editor. Keys can only add events and feedback."""
+    if api_key is None:
+        user = get_current_user(request, response, authorization, access_cookie, db)
+        return require_workspace_editor(user=user, db=db)
+    record = db.scalar(select(ApiKey).where(ApiKey.key_hash == hashlib.sha256(api_key.strip().encode()).hexdigest()))
+    workspace = db.get(Workspace, record.workspace_id) if record and record.revoked_at is None else None
+    if workspace is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This API key is not valid")
+    now = datetime.now(timezone.utc)
+    last_used = record.last_used_at
+    if last_used is None or last_used.replace(tzinfo=last_used.tzinfo or timezone.utc) < now - timedelta(minutes=1):
+        record.last_used_at = now
+        db.commit()
     return workspace

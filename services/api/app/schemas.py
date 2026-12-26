@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Optional
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator, SecretStr
 
 from app.models import WorkspaceRole
 
@@ -130,6 +130,9 @@ class InvestigationQuestionIntent(BaseModel):
     cohort_periods: int = Field(default=6, ge=1, le=12)
     feature_keys: list[str] = Field(default_factory=list, max_length=10)
     release_ids: list[str] = Field(default_factory=list, max_length=10)
+    experiment_keys: list[str] = Field(default_factory=list, max_length=5)
+    question_type: Literal["descriptive", "diagnostic"] = "descriptive"
+    expected_direction: Optional[Literal["increase", "decrease"]] = None
     hypotheses: list[InvestigationHypothesis] = Field(default_factory=list, max_length=5)
     missing_information: list[str] = Field(default_factory=list, max_length=10)
     ambiguities: list[str] = Field(default_factory=list, max_length=10)
@@ -162,13 +165,15 @@ class InvestigationUserInput(BaseModel):
 
 
 class InvestigationEvidence(BaseModel):
-    source: Literal["events", "feedback", "cohorts", "releases"]
+    id: str = ""
+    source: Literal["events", "feedback", "cohorts", "releases", "experiments"]
     metric: str
     label: str
     value: dict[str, Any]
     reference_ids: list[str] = Field(default_factory=list)
     status: Literal["observed", "insufficient_evidence"]
     classification: Literal["database_observation"] = "database_observation"
+    definition: dict[str, Any] = Field(default_factory=dict)
 
 
 class InvestigationStatisticalFinding(BaseModel):
@@ -184,7 +189,76 @@ class InvestigationStatisticalFinding(BaseModel):
     confirmed_product_issue: Literal[False] = False
 
 
+class HypothesisCheck(BaseModel):
+    outcome: Literal["supports", "contradicts", "inconclusive"]
+    statement: str
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class HypothesisEvaluation(BaseModel):
+    kind: str
+    hypothesis: str
+    origin: Literal["model", "system"]
+    verdict: Literal["supported", "contradicted", "indeterminate"]
+    strength: Literal["none", "weak", "moderate", "strong"]
+    causal_status: Literal["association_only", "randomized_experiment"] = "association_only"
+    checks: list[HypothesisCheck] = Field(default_factory=list)
+    missing_evidence: list[str] = Field(default_factory=list)
+
+
+class SufficiencyCheck(BaseModel):
+    name: str
+    status: Literal["pass", "warn", "fail"]
+    detail: str
+
+
+class EvidenceSufficiency(BaseModel):
+    level: Literal["sufficient", "limited", "insufficient"]
+    checks: list[SufficiencyCheck] = Field(default_factory=list)
+
+
+class InvestigationClaim(BaseModel):
+    id: str
+    text: str
+    kind: Literal["observation", "statistical", "hypothesis"]
+    evidence_ids: list[str]
+    supported: bool
+
+
+class InvestigationCitation(BaseModel):
+    reference_id: str
+    text: str
+    source: str
+    submitted_at: datetime
+    sentiment: str
+    topic: str
+    score: float
+    is_synthetic: bool = False
+
+
+class InvestigationTraceStep(BaseModel):
+    sequence: int
+    node: str
+    status: Literal["completed", "skipped", "looped", "failed"]
+    detail: str
+    duration_ms: float
+
+
 class InvestigationRunResponse(BaseModel):
+    id: Optional[str] = None
+    created_at: Optional[datetime] = None
+    interpreter: Optional[str] = None
+    duration_ms: Optional[int] = None
+    headline: Optional[str] = None
+    hypotheses: list[HypothesisEvaluation] = Field(default_factory=list)
+    sufficiency: Optional[EvidenceSufficiency] = None
+    conflicts: list[str] = Field(default_factory=list)
+    claims: list[InvestigationClaim] = Field(default_factory=list)
+    citations: list[InvestigationCitation] = Field(default_factory=list)
+    next_steps: list[str] = Field(default_factory=list)
+    trace: list[InvestigationTraceStep] = Field(default_factory=list)
+    rating: Optional[str] = None
+    note: Optional[str] = None
     status: Literal["completed", "clarification_required", "insufficient_evidence"]
     user_input: InvestigationUserInput
     interpretation: Optional[InvestigationQuestionIntent] = None
@@ -193,8 +267,34 @@ class InvestigationRunResponse(BaseModel):
     evidence: list[InvestigationEvidence] = Field(default_factory=list)
     statistical_findings: list[InvestigationStatisticalFinding] = Field(default_factory=list)
     clarification_questions: list[str] = Field(default_factory=list)
-    hypothesis_evaluation: Literal["not_performed"] = "not_performed"
+    hypothesis_evaluation: Literal["not_performed", "performed"] = "not_performed"
     limitations: list[str] = Field(default_factory=list)
+
+
+class InvestigationSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    product_id: str
+    question: str
+    status: str
+    headline: Optional[str]
+    interpreter: str
+    duration_ms: int
+    rating: Optional[str]
+    created_at: datetime
+
+
+class InvestigationPage(BaseModel):
+    items: list[InvestigationSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class InvestigationFeedback(BaseModel):
+    rating: Optional[Literal["useful", "not_useful"]] = None
+    note: Optional[str] = Field(default=None, max_length=2000)
 
 
 class ProductEventCreate(BaseModel):
@@ -681,6 +781,10 @@ class ReleaseImpactResult(BaseModel):
     after: ReleaseImpactPeriod
     absolute_change: float
     relative_change: Optional[float]
+    confidence_interval_95: Optional[dict[str, float]] = None
+    p_value: Optional[float] = None
+    statistically_significant: bool = False
+    sample_size_adequacy: str = "insufficient_for_reliable_inference"
     related_pull_requests: list[PullRequestRead]
     related_features: list[ProductFeatureRead]
     segment_before: list[dict[str, Any]]
@@ -819,6 +923,83 @@ class ExperimentAnalysisRequest(BaseModel):
         return self
 
 
+class ExperimentArmOutcomeWrite(BaseModel):
+    arm: str = Field(min_length=1, max_length=100)
+    participants: int = Field(ge=1, le=2_000_000_000)
+    conversions: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_conversions(self) -> "ExperimentArmOutcomeWrite":
+        if self.conversions > self.participants:
+            raise ValueError("conversions cannot exceed participants")
+        return self
+
+
+class ExperimentOutcomesWrite(BaseModel):
+    metric: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    arms: list[ExperimentArmOutcomeWrite] = Field(min_length=1, max_length=21)
+    is_synthetic: bool = False
+
+    @model_validator(mode="after")
+    def unique_arms(self) -> "ExperimentOutcomesWrite":
+        if len({item.arm for item in self.arms}) != len(self.arms):
+            raise ValueError("Each arm may appear only once")
+        return self
+
+
+class ExperimentOutcomesFromEvents(BaseModel):
+    exposure_event: str = Field(default="experiment_exposed", min_length=1, max_length=100)
+    conversion_event: str = Field(min_length=1, max_length=100)
+    metric: Optional[str] = Field(default=None, min_length=1, max_length=100)
+
+
+class ExperimentArmOutcomeRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    arm: str
+    metric: str
+    participants: int
+    conversions: int
+    source: str
+    is_synthetic: bool
+    recorded_at: datetime
+
+
+class ExperimentComparison(BaseModel):
+    arm: str
+    participants: int
+    conversions: int
+    treatment_rate: float
+    absolute_uplift: float
+    relative_uplift: Optional[float]
+    confidence_interval_95: dict[str, float]
+    bootstrap_interval_95: dict[str, float]
+    p_value: float
+    adjusted_p_value: float
+    fisher_p_value: float
+    primary_test: Literal["two_proportion_z", "fisher_exact"]
+    statistically_significant: bool
+    sample_size_adequacy: str
+    required_sample_per_arm: Optional[int]
+
+
+class ExperimentReport(BaseModel):
+    experiment_id: str
+    metric: str
+    control_arm: str
+    control_participants: int
+    control_conversions: int
+    control_rate: float
+    comparisons: list[ExperimentComparison]
+    overall_chi_square: dict[str, Any]
+    sample_ratio_mismatch: dict[str, Any]
+    correction: str
+    verdict: Literal["improved", "regressed", "inconclusive"]
+    randomized: bool
+    is_synthetic: bool
+    interpretation: str
+
+
 class ExperimentAnalysis(BaseModel):
     experiment_id: str
     control_rate: float
@@ -859,3 +1040,69 @@ class CommitRead(BaseModel):
 
 class PullRequestCommitMap(BaseModel):
     commit_id: str = Field(min_length=1, max_length=36)
+
+
+class FeedbackSearchHit(BaseModel):
+    score: float
+    passage: str
+    matched_words: bool
+    matched_meaning: bool
+    feedback: FeedbackRead
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class ApiKeyRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    prefix: str
+    created_at: datetime
+    last_used_at: Optional[datetime]
+    revoked_at: Optional[datetime]
+
+
+class ApiKeyCreated(ApiKeyRead):
+    key: str
+
+
+class AuditEntry(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    action: str
+    detail: dict[str, Any]
+    user_id: Optional[str]
+    created_at: datetime
+
+
+class CsvImport(BaseModel):
+    kind: Literal["events", "feedback"]
+    content: str = Field(min_length=1, max_length=8_000_000)
+
+
+class CsvImportResult(BaseModel):
+    rows: int
+    inserted: int
+    duplicates: int
+    rejected: int
+    errors: list[str]
+
+
+class GitHubSyncRequest(BaseModel):
+    repository: str = Field(max_length=200, pattern=r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
+    token: Optional[SecretStr] = None
+
+
+class GitHubSyncResult(BaseModel):
+    releases_added: int
+    pull_requests_added: int
+    note: str
+
+
+class DemoResult(BaseModel):
+    product_id: str
+    counts: dict[str, int]

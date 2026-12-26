@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.deps import get_current_workspace
+from app.deps import get_current_workspace, ingestion_workspace
 from app.models import ProductEvent, Workspace
 from app.schemas import (
     BatchProductEvents,
@@ -39,7 +39,7 @@ def ingest(
 @router.post("", response_model=EventIngestResult, status_code=201)
 def ingest_single_event(
     event: ProductEventCreate,
-    workspace: Workspace = Depends(get_current_workspace),
+    workspace: Workspace = Depends(ingestion_workspace),
     db: Session = Depends(get_db),
 ) -> EventIngestResult:
     return ingest([event], workspace, db)
@@ -48,7 +48,7 @@ def ingest_single_event(
 @router.post("/batch", response_model=EventIngestResult, status_code=200)
 def ingest_event_batch(
     payload: BatchProductEvents,
-    workspace: Workspace = Depends(get_current_workspace),
+    workspace: Workspace = Depends(ingestion_workspace),
     db: Session = Depends(get_db),
 ) -> EventIngestResult:
     valid_events = []

@@ -4,8 +4,8 @@ from typing import Iterable
 
 
 TOPIC_TERMS = {
-    "payments": ("payment", "charge", "charged", "card", "checkout", "refund"),
-    "checkout": ("checkout", "cart", "address", "payment"),
+    "payments": ("payment", "charge", "charged", "card", "refund"),
+    "checkout": ("checkout", "cart", "address"),
     "search": ("search", "ranking", "filter", "find"),
     "onboarding": ("onboarding", "signup", "sign up", "first use", "welcome"),
     "navigation": ("navigation", "menu", "button", "screen"),
@@ -18,7 +18,8 @@ TOPIC_TERMS = {
 
 def process_feedback_text(text: str) -> dict:
     lowered = text.lower()
-    negative_terms = ("bad", "broken", "fail", "failed", "freeze", "freezes", "slow", "crash", "problem", "issue", "complaint", "cannot", "can't", "error")
+    negative_terms = ("bad", "broken", "fail", "failed", "freeze", "freezes", "slow", "crash", "problem", "issue", "complaint", "cannot", "can't", "error",
+                      "stuck", "won't", "doesn't", "not working", "confusing", "annoying", "frustrat", "gave up", "disappear")
     positive_terms = ("great", "good", "love", "easy", "fast", "fixed", "excellent", "helpful")
     negative_hits = sum(lowered.count(term) for term in negative_terms)
     positive_hits = sum(lowered.count(term) for term in positive_terms)

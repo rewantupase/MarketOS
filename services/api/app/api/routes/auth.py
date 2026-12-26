@@ -18,6 +18,7 @@ from app.deps import get_current_user
 from app.models import AuthSession, User, Workspace, WorkspaceMember, WorkspaceRole
 from app.schemas import LoginRequest, RegistrationRequest, TokenResponse, UserRead
 from app.config import get_settings
+from app.rate_limit import rate_limit
 from app.security import (
     access_token_max_age,
     create_access_token,
@@ -70,6 +71,7 @@ def workspace_slug(name: str) -> str:
     response_model=TokenResponse,
     response_model_exclude_none=True,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("register", 20))],
 )
 def register(
     payload: RegistrationRequest,
@@ -112,7 +114,9 @@ def register(
     )
 
 
-@router.post("/login", response_model=TokenResponse, response_model_exclude_none=True)
+@router.post(
+    "/login", response_model=TokenResponse, response_model_exclude_none=True, dependencies=[Depends(rate_limit("login", 20))]
+)
 def login(
     payload: LoginRequest,
     request: Request,
