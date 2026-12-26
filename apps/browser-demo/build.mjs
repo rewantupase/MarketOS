@@ -49,7 +49,7 @@ const page = readFileSync(join(work, 'web/index.html'), 'utf8')
     <meta name="claude:search" content="MarketOS demo. A working product analytics app for an invented online shop, ShopEase. Ask why a metric changed and get an answer with evidence, tested explanations and customer quotes. Also has charts, releases, feedback search, experiments and CSV import. All data is made up and stays in the viewer's browser." />
     <script type="module" src="./demo/bridge.js"></script>
     <style>
-      #demo-cover { position: fixed; inset: 0; z-index: 50; display: grid; place-content: center; gap: 6px; padding: 24px; background: #f4f6f8; color: #1d2939; text-align: center; font: 16px/1.5 system-ui, sans-serif; }
+      #demo-cover { position: fixed; inset: 0; z-index: 50; display: grid; place-content: center; gap: 6px; padding: 24px; background: #dcdce0; color: #17171a; text-align: center; font: 16px/1.5 "Figtree Variable", system-ui, sans-serif; }
       #demo-cover strong { font-size: 24px; }
       #demo-cover p { margin: 0; max-width: 46ch; }
     </style>`)

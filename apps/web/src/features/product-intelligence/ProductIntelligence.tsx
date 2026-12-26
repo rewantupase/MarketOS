@@ -349,15 +349,15 @@ function ProductIntelligence() {
                 <AreaChart data={trendData} margin={{ top: 8, right: 12, bottom: 0, left: -12 }}>
                   <defs>
                     <linearGradient id="conversionFill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#176b5b" stopOpacity={0.19} />
-                      <stop offset="95%" stopColor="#176b5b" stopOpacity={0.01} />
+                      <stop offset="0%" stopColor="#5b47e0" stopOpacity={0.19} />
+                      <stop offset="95%" stopColor="#5b47e0" stopOpacity={0.01} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid stroke="#edf0f3" vertical={false} />
-                  <XAxis dataKey="dayLabel" tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
-                  <YAxis domain={[0, 1]} tickFormatter={(value: number) => `${Math.round(value * 100)}%`} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
+                  <CartesianGrid stroke="#ececef" vertical={false} />
+                  <XAxis dataKey="dayLabel" tickLine={false} axisLine={false} tick={{ fill: '#5d5d66', fontSize: 11 }} />
+                  <YAxis domain={[0, 1]} tickFormatter={(value: number) => `${Math.round(value * 100)}%`} tickLine={false} axisLine={false} tick={{ fill: '#5d5d66', fontSize: 11 }} />
                   <Tooltip formatter={(value) => percent(Number(value))} />
-                  <Area type="monotone" dataKey="conversion_rate" name="Conversion" stroke="#176b5b" strokeWidth={2} fill="url(#conversionFill)" />
+                  <Area type="monotone" dataKey="conversion_rate" name="Conversion" stroke="#5b47e0" strokeWidth={2} fill="url(#conversionFill)" />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
@@ -369,11 +369,11 @@ function ProductIntelligence() {
               <div className="pi-chart pi-funnel-chart">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={displayData.funnel.steps} margin={{ top: 10, right: 14, bottom: 8, left: 8 }}>
-                    <CartesianGrid stroke="#edf0f3" vertical={false} />
-                    <XAxis dataKey="event_name" tickFormatter={sentence} interval={0} angle={-20} textAnchor="end" height={70} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
-                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
+                    <CartesianGrid stroke="#ececef" vertical={false} />
+                    <XAxis dataKey="event_name" tickFormatter={sentence} interval={0} angle={-20} textAnchor="end" height={70} tickLine={false} axisLine={false} tick={{ fill: '#5d5d66', fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: '#5d5d66', fontSize: 11 }} />
                     <Tooltip />
-                    <Bar dataKey="users" name="Users" fill="#1a8a70" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="users" name="Users" fill="#5b47e0" radius={[8, 8, 0, 0]} maxBarSize={44} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -392,11 +392,11 @@ function ProductIntelligence() {
               <div className="pi-chart pi-funnel-chart">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={displayData.segments.segments} margin={{ top: 10, right: 12, bottom: 8, left: -12 }}>
-                    <CartesianGrid stroke="#edf0f3" vertical={false} />
-                    <XAxis dataKey="segment" tickFormatter={(value: string | null) => sentence(value ?? 'unknown')} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
-                    <YAxis domain={[0, 1]} tickFormatter={(value: number) => `${Math.round(value * 100)}%`} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
+                    <CartesianGrid stroke="#ececef" vertical={false} />
+                    <XAxis dataKey="segment" tickFormatter={(value: string | null) => sentence(value ?? 'unknown')} tickLine={false} axisLine={false} tick={{ fill: '#5d5d66', fontSize: 11 }} />
+                    <YAxis domain={[0, 1]} tickFormatter={(value: number) => `${Math.round(value * 100)}%`} tickLine={false} axisLine={false} tick={{ fill: '#5d5d66', fontSize: 11 }} />
                     <Tooltip formatter={(value) => percent(Number(value))} />
-                    <Bar dataKey="overall_conversion_rate" name="Conversion" fill="#1a8a70" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="overall_conversion_rate" name="Conversion" fill="#5b47e0" radius={[8, 8, 0, 0]} maxBarSize={44} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

@@ -2,7 +2,7 @@ import {
   Activity, BadgeCheck, BarChart3, Database, FlaskConical, Gauge, History, LogOut, Menu, MessageSquareText, Rocket, Search, X,
 } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
-import { BrowserRouter, MemoryRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { BrowserRouter, Link, MemoryRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AuthPage } from './auth/AuthPage'
 import { AuthProvider } from './auth/AuthContext'
 import { useAuth } from './auth/useAuth'
@@ -83,6 +83,8 @@ function AppShell() {
       <main className="workspace-main" id="content" tabIndex={-1}>
         <header className="topbar">
           <h1>{title}</h1>
+          <div className="topbar-tools">
+          {pathname !== '/' && <Link className="ask-link" to="/"><span className="round"><Search size={17} aria-hidden="true" /></span> Ask a question</Link>}
           {products.length > 0 && (
             <label className="product-switch"><span>Product</span>
               <select value={productId} onChange={(event) => select(event.target.value)}>
@@ -90,6 +92,7 @@ function AppShell() {
               </select>
             </label>
           )}
+          </div>
         </header>
         {logoutError && <p className="shell-error" role="alert">{logoutError}</p>}
         <Suspense fallback={<Loading>Loading…</Loading>}>

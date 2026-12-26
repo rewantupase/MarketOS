@@ -7,9 +7,9 @@ import type { Evidence } from '../../lib/types'
 interface Side { entered_users: number; converted_users: number; conversion_rate: number }
 interface Compared { before: Side; after: Side; absolute_change: number; p_value: number; adjusted_p_value?: number; statistically_significant: boolean }
 
-const AXIS = { fontSize: 12, fill: '#5b6779' }
-const SERIES = '#1a8a70'
-const MARKER = '#8a4a12'
+const AXIS = { fontSize: 12, fill: '#5d5d66' }
+const SERIES = '#5b47e0'
+const MARKER = '#17171a'
 
 export function RateBar({ rate, muted }: { rate: number; muted?: boolean }) {
   return <span className="rate-bar" aria-hidden="true"><i className={muted ? 'muted' : ''} style={{ width: `${Math.max(1, rate * 100)}%` }} /></span>
@@ -36,8 +36,8 @@ function DailyChart({ value }: { value: Record<string, unknown> }) {
       <figcaption>Daily conversion rate{version ? `. The line marks the ${version} deployment.` : boundary ? '. The line marks the start of the second period.' : ''}</figcaption>
       <ResponsiveContainer width="100%" height={220}>
         <LineChart data={daily} margin={{ top: 18, right: 12, left: 0, bottom: 0 }}>
-          <CartesianGrid vertical={false} stroke="#e8ecf0" />
-          <XAxis dataKey="day" tickFormatter={(item: string) => day(item)} tick={AXIS} tickLine={false} axisLine={{ stroke: '#d6dde5' }} minTickGap={30} />
+          <CartesianGrid vertical={false} stroke="#ececef" />
+          <XAxis dataKey="day" tickFormatter={(item: string) => day(item)} tick={AXIS} tickLine={false} axisLine={{ stroke: '#d9d9de' }} minTickGap={30} />
           <YAxis tickFormatter={(item: number) => percent(item, 0)} tick={AXIS} tickLine={false} axisLine={false} width={44} />
           <Tooltip
             labelFormatter={(item) => day(String(item), { weekday: 'short', month: 'short', day: 'numeric' })}
@@ -104,8 +104,8 @@ function Anomaly({ value }: { value: Record<string, unknown> }) {
       <figcaption>Daily {words(String(value.event_name))} events. Dashed lines mark deployments just before an unusual day.</figcaption>
       <ResponsiveContainer width="100%" height={220}>
         <AreaChart data={rows} margin={{ top: 18, right: 12, left: 0, bottom: 0 }}>
-          <CartesianGrid vertical={false} stroke="#e8ecf0" />
-          <XAxis dataKey="day" tickFormatter={(item: string) => day(item)} tick={AXIS} tickLine={false} axisLine={{ stroke: '#d6dde5' }} minTickGap={30} />
+          <CartesianGrid vertical={false} stroke="#ececef" />
+          <XAxis dataKey="day" tickFormatter={(item: string) => day(item)} tick={AXIS} tickLine={false} axisLine={{ stroke: '#d9d9de' }} minTickGap={30} />
           <YAxis tick={AXIS} tickLine={false} axisLine={false} width={44} allowDecimals={false} />
           <Tooltip
             labelFormatter={(item) => day(String(item), { weekday: 'short', month: 'short', day: 'numeric' })}

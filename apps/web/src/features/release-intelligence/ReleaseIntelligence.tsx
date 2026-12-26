@@ -1,5 +1,5 @@
 import { AlertTriangle, GitPullRequest, LoaderCircle, Rocket, Sparkles } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NoProduct } from '../../components/ui'
 import { apiRequest } from '../../lib/api'
 import { points } from '../../lib/format'
@@ -100,6 +100,8 @@ function Releases({ productId }: { productId: string }) {
   const [loading, setLoading] = useState(true)
   const [detailLoading, setDetailLoading] = useState(false)
   const [error, setError] = useState('')
+  // Only the release opened last may fill the panel.
+  const wanted = useRef('')
 
   useEffect(() => {
     if (!productId) {
@@ -110,6 +112,8 @@ function Releases({ productId }: { productId: string }) {
       .then((items) => {
         if (!active) return
         setReleases(items)
+        const latest = items.find((item) => item.status === 'deployed') ?? items[0]
+        if (latest) void openRelease(latest.id)
       })
       .catch((requestError) => {
         if (active) setError(requestError instanceof Error ? requestError.message : 'Unable to load releases')
@@ -123,12 +127,15 @@ function Releases({ productId }: { productId: string }) {
   }, [productId])
 
   async function openRelease(releaseId: string) {
+    wanted.current = releaseId
+    const stale = () => wanted.current !== releaseId
     setDetailLoading(true)
     setError('')
     setSelected(null)
     setImpact(null)
     try {
       const detail = await apiRequest<ReleaseDetail>(`/releases/${releaseId}`)
+      if (stale()) return
       setSelected(detail)
       if (!detail.deployments.length) return
       try {
@@ -140,15 +147,14 @@ function Releases({ productId }: { productId: string }) {
             segment_dimension: 'operating_system',
           }),
         })
-        setImpact(comparison)
+        if (!stale()) setImpact(comparison)
       } catch (impactError) {
-        setImpact(null)
-        if (impactError instanceof Error) setError(impactError.message)
+        if (!stale() && impactError instanceof Error) setError(impactError.message)
       }
     } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to load release')
+      if (!stale()) setError(requestError instanceof Error ? requestError.message : 'Unable to load release')
     } finally {
-      setDetailLoading(false)
+      if (!stale()) setDetailLoading(false)
     }
   }
 

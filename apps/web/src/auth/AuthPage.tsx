@@ -1,6 +1,7 @@
 import { Activity, ArrowRight, LoaderCircle } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { RingArt } from '../components/RingArt'
 import { useApi } from '../components/useApi'
 import { useAuth } from './useAuth'
 
@@ -60,6 +61,7 @@ export function AuthPage({ mode }: AuthPageProps) {
 
   return (
     <main className="auth-page">
+      <div className="auth-frame">
       <section className="auth-card">
         <div className="auth-brand"><span><Activity size={18} /></span> MarketOS</div>
         <h1>{isRegister ? 'Start investigating' : 'Sign in to MarketOS'}</h1>
@@ -116,6 +118,8 @@ export function AuthPage({ mode }: AuthPageProps) {
           <Link to={isRegister ? '/login' : '/register'}>{isRegister ? 'Sign in' : 'Create an account'}</Link>
         </p>
       </section>
+      <div className="auth-art"><RingArt /></div>
+      </div>
     </main>
   )
 }

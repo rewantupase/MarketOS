@@ -1,4 +1,5 @@
 import { ArrowRight } from 'lucide-react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ErrorNote, Loading, NoProduct } from '../../components/ui'
@@ -16,7 +17,7 @@ interface OverviewData {
   findings: Array<{ severity: 'high' | 'medium'; title: string; text: string; question: string }>
 }
 
-const AXIS = { fontSize: 12, fill: '#5b6779' }
+const AXIS = { fontSize: 12, fill: '#5d5d66' }
 
 function change(metric: Metric) {
   if (metric.value === null || metric.previous === null) return 'No earlier data'
@@ -37,22 +38,14 @@ export default function Overview() {
 
   return (
     <div className="page">
-      {data.findings.length > 0 && (
-        <section className="findings" aria-label="Worth a look">
-          {data.findings.map((item) => (
-            <article key={item.title} className={item.severity}>
-              <div><h3>{item.title}</h3><p>{item.text}</p></div>
-              <button onClick={() => navigate('/', { state: { question: item.question } })}>Investigate <ArrowRight size={15} /></button>
-            </article>
-          ))}
-        </section>
-      )}
       <h3 className="block-title">Last {data.compared_days} days</h3>
       <div className="tiles">{data.metrics.map((metric) => (
         <article key={metric.key}><span>{metric.label}</span>
           <strong>{metric.value === null ? '–' : metric.kind === 'rate' ? percent(metric.value) : number(metric.value)}</strong>
-          <small>{metric.detail}</small><small>{change(metric)}</small></article>
+          <small>{metric.detail}</small><small>{change(metric)}</small>
+          <MiniChart metric={metric} daily={data.daily} /></article>
       ))}</div>
+      {data.findings.length > 0 && <Findings items={data.findings} onInvestigate={(question) => navigate('/', { state: { question } })} />}
       <div className="chart-pair">
         <DailyLine title="Active users a day" name="Users" field="active_users" data={data} />
         <DailyLine title="Users with a failed payment a day" name="Users" field="payment_failures" data={data} />
@@ -62,22 +55,58 @@ export default function Overview() {
   )
 }
 
+/** Daily bars where there is a daily series, otherwise the two weeks side by side. */
+function MiniChart({ metric, daily }: { metric: Metric; daily: OverviewData['daily'] }) {
+  const series = metric.key === 'active_users'
+    ? daily.slice(0, -1).slice(-7).map((item) => ({ label: day(item.day, { weekday: 'narrow' }), key: item.day, value: item.active_users }))
+    : metric.value === null || metric.previous === null ? []
+      : [{ label: 'Before', key: 'before', value: metric.previous }, { label: 'Now', key: 'now', value: metric.value }]
+  const peak = Math.max(...series.map((item) => item.value), 0)
+  if (peak === 0) return null
+  return (
+    <div className={series.length === 2 ? 'mini two' : 'mini'} aria-hidden="true">{series.map((item) => (
+      <div key={item.key}><i style={{ height: `${Math.max(4, item.value / peak * 58)}px` }} />{item.label}</div>
+    ))}</div>
+  )
+}
+
+function Findings({ items, onInvestigate }: { items: OverviewData['findings']; onInvestigate: (question: string) => void }) {
+  const [chosen, setChosen] = useState(0)
+  const current = items[chosen] ?? items[0]
+  return (
+    <section className="findings" aria-label="Worth a look">
+      <div className="findings-list"><h3>Worth a look</h3>
+        {items.map((item, index) => (
+          <button key={item.title} aria-pressed={item === current} onClick={() => setChosen(index)}>
+            <span>{item.title}</span><small>{item.severity === 'high' ? 'Urgent' : 'Check'}</small>
+          </button>
+        ))}
+      </div>
+      <article>
+        <h4>{current.title}</h4>
+        <p>{current.text}</p>
+        <button onClick={() => onInvestigate(current.question)}>Investigate <ArrowRight size={16} aria-hidden="true" /></button>
+      </article>
+    </section>
+  )
+}
+
 function DailyLine({ title, name, field, data }: { title: string; name: string; field: 'active_users' | 'payment_failures'; data: OverviewData }) {
   return (
     <figure className="chart card"><figcaption>{title}</figcaption>
       <ResponsiveContainer width="100%" height={230}>
         <LineChart data={data.daily.slice(0, -1)} margin={{ top: 20, right: 14, left: 0, bottom: 0 }}>
-          <CartesianGrid vertical={false} stroke="#e8ecf0" />
-          <XAxis dataKey="day" tickFormatter={(item: string) => day(item)} tick={AXIS} tickLine={false} axisLine={{ stroke: '#d6dde5' }} minTickGap={34} />
+          <CartesianGrid vertical={false} stroke="#ececef" />
+          <XAxis dataKey="day" tickFormatter={(item: string) => day(item)} tick={AXIS} tickLine={false} axisLine={{ stroke: '#d9d9de' }} minTickGap={34} />
           <YAxis tick={AXIS} tickLine={false} axisLine={false} width={40} allowDecimals={false} />
           <Tooltip labelFormatter={(item) => day(String(item), { weekday: 'short', month: 'short', day: 'numeric' })} formatter={(item) => [number(Number(item)), name]} />
           {data.deployments.map((item, index) => (
-            <ReferenceLine key={item.version} x={item.deployed_at.slice(0, 10)} stroke="#8a4a12" strokeDasharray="4 3"
+            <ReferenceLine key={item.version} x={item.deployed_at.slice(0, 10)} stroke="#17171a" strokeDasharray="4 3"
               label={(props: { viewBox?: { x?: number; y?: number } }) => (
-                <text x={(props.viewBox?.x ?? 0) + 4} y={(props.viewBox?.y ?? 0) + (index % 2 ? 24 : 10)} fill="#8a4a12" fontSize={11}>{item.version}</text>
+                <text x={(props.viewBox?.x ?? 0) + (index % 2 ? 4 : -4)} y={(props.viewBox?.y ?? 0) + 10} textAnchor={index % 2 ? 'start' : 'end'} fill="#17171a" fontSize={11}>{item.version}</text>
               )} />
           ))}
-          <Line dataKey={field} stroke="#1a8a70" strokeWidth={2} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
+          <Line dataKey={field} stroke="#5b47e0" strokeWidth={2.5} dot={false} activeDot={{ r: 4 }} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </figure>
