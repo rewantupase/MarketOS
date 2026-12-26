@@ -481,3 +481,10 @@ kbd { border-radius: 8px; padding: 3px 8px; color: var(--ink-3); background: var
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .auth-frame, .sidebar { background: #f1f0f6; }
 }
+
+/* Quiet scrollbars, and four tiles that break into pairs rather than three and one */
+.sidebar { scrollbar-width: none; }
+* { scrollbar-color: #5b566f80 transparent; }
+.tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1040px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-height: 800px) and (min-width: 761px) { .nav-item { min-height: 40px; } .sidebar { padding-top: 12px; } }
