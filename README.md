@@ -1,24 +1,46 @@
 # MarketOS
 
-MarketOS is an evidence-backed autonomous product intelligence platform for ShopEase demonstrations and future production integrations.
+MarketOS answers questions such as “Why did checkout conversion fall after the latest release?” It measures what changed, tests possible explanations against product events, releases, experiments and customer feedback, and links every claim to its evidence.
 
-## Current capabilities
+## What it does
 
-- React 19 and Vite frontend with Tailwind CSS, Lucide, and Recharts.
-- FastAPI backend with Pydantic and SQLAlchemy.
-- PostgreSQL for canonical application data.
-- Redis for later caching and background coordination.
-- Cookie-based JWT authentication and workspace membership.
-- Product and event ingestion APIs with idempotent batch support.
-- Sequential conversion funnels, segments, activity/registration/purchase cohorts, and rolling activity/conversion anomaly analysis.
-- Synthetic ShopEase journey generation with bounded, repeatable database batches.
-- Product Intelligence interface backed by the analytics APIs, with 7/14/30-day filters and selectable cohort definitions.
-- Release Intelligence with a release timeline, PR/feature/deployment detail, and before/after product-impact comparisons.
-- Customer Voice with deterministic feedback processing, issue clustering and feedback filtering.
-- Experiments and two-proportion experiment uplift analysis.
-- Gemini-backed natural-language investigation intent interpretation (optional API key; no-key startup supported).
-- Docker Compose development services.
-- Alembic schema migrations and focused API tests.
+- **Investigate:** ask a question and get an answer, tested explanations, conflicting evidence, customer quotes and next steps.
+- **Overview:** the week's numbers and changes worth a look.
+- **Product Intelligence:** funnels, trends, segments, cohorts and unusual days.
+- **Releases:** pull requests, features and deployments, with conversion before and after each release.
+- **Customer Voice:** topics, sentiment and search by meaning.
+- **Experiments:** results for each arm with intervals, corrected p-values and the sample size still needed.
+- **Quality:** scores the answers against 22 questions with known results.
+- **Data:** CSV import, API keys, GitHub releases and an activity log.
+
+It works without a language model: built-in rules read the question. With a Gemini key, Gemini reads it instead. Numbers and verdicts always come from backend code. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for what has been verified and [ARCHITECTURE.md](ARCHITECTURE.md) for how it works.
+
+## Try it
+
+Without a server (needs Node.js 22+ and Python 3.12+):
+
+```bash
+npm ci --prefix apps/web
+cd apps/browser-demo
+npm install
+npm run build
+python3 -m http.server 8200 -d dist
+```
+
+Open http://localhost:8200. The API runs inside the browser tab.
+
+With Docker, set `MARKETOS_DEMO_MODE=true` in `.env`, start the services as below, and choose **Try the demo**.
+
+## Deploy
+
+The root `Dockerfile` builds one image that serves the web app and the API. It needs `DATABASE_URL` (PostgreSQL), `MARKETOS_ENV=production` and a `MARKETOS_JWT_SECRET` of at least 32 random characters.
+
+```bash
+docker build -t marketos .
+docker run -p 8000:8000 -e DATABASE_URL=... -e MARKETOS_ENV=production -e MARKETOS_JWT_SECRET=... marketos
+```
+
+`render.yaml` describes the same setup for Render: create a Blueprint there from this repository. It turns demo mode on, so set `MARKETOS_DEMO_MODE` to `false` before storing real data. Production cookies need HTTPS.
 
 ## Local development
 
@@ -37,7 +59,7 @@ docker compose up --build
 - API: http://localhost:8000
 - OpenAPI: http://localhost:8000/docs
 
-The API container applies Alembic migrations before starting. Register an account at `/register`, then seed the ShopEase workspace:
+The API container applies Alembic migrations before starting. Register an account at `/register` and choose **Load the ShopEase sample**. For larger volumes, use the generator:
 
 ```bash
 docker compose exec api python scripts/generate_synthetic_events.py --users 1000 --sessions-per-user 1
@@ -87,8 +109,11 @@ Copy `.env.example` and set at least:
 - `DATABASE_URL`: PostgreSQL SQLAlchemy URL.
 - `REDIS_URL`: Redis connection URL.
 - `MARKETOS_CORS_ORIGINS`: comma-separated frontend origins.
-- `LLM_PROVIDER`: currently `gemini` (default).
-- `GEMINI_API_KEY`: optional Gemini key. The app starts without it; interpretation requests return HTTP 503 until configured.
+- `LLM_PROVIDER`: `auto` (default: Gemini when a key is set, built-in rules otherwise), `gemini` or `rules`.
+- `GEMINI_API_KEY`: optional Gemini key.
+- `MARKETOS_DEMO_MODE`: `true` lets visitors open a private sample workspace without an account.
+- `MARKETOS_RATE_LIMIT`: `false` turns off per-minute limits.
+- `MARKETOS_WEB_DIST`: folder of the built web app for the API to serve.
 - `GEMINI_MODEL`: Gemini model identifier (default `gemini-2.5-flash`).
 - `LLM_TIMEOUT_SECONDS`: provider request timeout (default `20`).
 - `LLM_MAX_RETRIES`: retry count for transient failures (default `2`).
@@ -102,7 +127,20 @@ Set the Gemini key only in the backend environment (or the root `.env` used by D
 }
 ```
 
-It returns a structured proposed intent and explicitly reports `evidence_retrieved: false`. The existing `POST /api/v1/investigations/evidence` endpoint remains a separate deterministic database query. The UI displays generated hypotheses as unverified, separately from those observations. No SQL generated by a model is executed. A real Gemini request has not been verified without a configured key. Qdrant and Langfuse variables remain placeholders for later work and are not currently consumed by the application.
+It returns only the interpreted question. `POST /api/v1/investigations/run` takes the same body and returns the full report. No SQL generated by a model is executed. A real Gemini request has not been verified.
+
+## Investigation and operations API
+
+- `POST /api/v1/investigations/run`, `GET /api/v1/investigations`
+- `GET/PATCH/DELETE /api/v1/investigations/{id}`, `POST .../rerun`, `GET .../checkpoints`
+- `GET /api/v1/overview`, `POST /api/v1/quality/run`
+- `POST /api/v1/imports/csv`
+- `POST/GET /api/v1/api-keys`, `DELETE /api/v1/api-keys/{id}`, `GET /api/v1/audit-log`
+- `POST /api/v1/integrations/github/sync`, `GET/POST /api/v1/integrations/github/webhook/{product_id}`
+- `GET /api/v1/feedback/search`
+- `PUT /api/v1/experiments/{id}/outcomes`, `POST .../outcomes/from-events`, `GET .../report`
+
+Servers can send events and feedback with an API key in the `X-MarketOS-Key` header.
 
 ## Event and analytics API
 

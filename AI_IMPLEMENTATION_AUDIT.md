@@ -1,5 +1,7 @@
 # MarketOS AI Implementation Audit
 
+> **Historical record, superseded on 2026-12-26.** This audit describes an earlier state of the code. Many of its findings have since been fixed. [PROJECT_STATUS.md](PROJECT_STATUS.md) is the only current status document.
+
 **Audit date:** 2026-12-24  
 **Scope:** Existing repository implementation and tests. No application code was changed for this audit.
 

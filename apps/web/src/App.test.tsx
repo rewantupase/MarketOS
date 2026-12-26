@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { report } from './features/investigate/report.fixture'
 import { setCsrfToken } from './lib/api'
 
 const userPayload = {
@@ -25,6 +26,27 @@ function jsonResponse(body: unknown, status = 200) {
   })
 }
 
+const PRODUCT = { id: 'product-1', name: 'ShopEase Store', slug: 'store' }
+
+type Handler = (url: string, init?: RequestInit) => Response | undefined
+
+/** Answer the requests every signed-in page makes, plus the ones a test adds. Anything else fails the test. */
+function mockApi(handler: Handler = () => undefined, signedIn = true) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    const answer = handler(url, init)
+    if (answer) return answer
+    if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
+    if (url.endsWith('/auth/me')) return signedIn ? jsonResponse(userPayload) : jsonResponse({ detail: 'Not authenticated' }, 401)
+    if (url.endsWith('/config')) return jsonResponse({ demo_mode: false, interpreter: 'built-in rules' })
+    if (url.endsWith('/products')) return jsonResponse([PRODUCT])
+    if (url.includes('/overview?')) return jsonResponse({ has_data: false, questions: [] })
+    throw new Error(`Unexpected request: ${url}`)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
 describe('authentication routes', () => {
   beforeEach(() => {
     window.history.replaceState({}, '', '/login')
@@ -37,20 +59,17 @@ describe('authentication routes', () => {
   })
 
   it('registers, protects the app, and logs out', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
-      if (url.endsWith('/auth/me')) return jsonResponse({ detail: 'Not authenticated' }, 401)
+    const fetchMock = mockApi((url) => {
       if (url.endsWith('/auth/register')) return jsonResponse(authPayload, 201)
       if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 })
-      throw new Error(`Unexpected request: ${url}`)
-    })
-    vi.stubGlobal('fetch', fetchMock)
+      return undefined
+    }, false)
     const user = userEvent.setup()
     render(<App />)
 
     await user.click(await screen.findByRole('link', { name: 'Create an account' }))
     await user.type(screen.getByLabelText('Full name'), 'Demo Analyst')
+    await user.type(screen.getByLabelText('Workspace name'), 'ShopEase')
     await user.type(screen.getByLabelText('Email address'), 'analyst@shopease.demo')
     await user.type(screen.getByLabelText('Password'), 'password123')
     await user.click(screen.getByRole('button', { name: 'Create account' }))
@@ -72,14 +91,10 @@ describe('authentication routes', () => {
   })
 
   it('logs in with a valid account', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
-      if (url.endsWith('/auth/me')) return jsonResponse({ detail: 'Not authenticated' }, 401)
+    mockApi((url) => {
       if (url.endsWith('/auth/login')) return jsonResponse(authPayload)
-      throw new Error(`Unexpected request: ${url}`)
-    })
-    vi.stubGlobal('fetch', fetchMock)
+      return undefined
+    }, false)
     const user = userEvent.setup()
     render(<App />)
 
@@ -91,13 +106,7 @@ describe('authentication routes', () => {
 
   it('restores a valid cookie session on page load', async () => {
     window.history.replaceState({}, '', '/')
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
-      if (url.endsWith('/auth/me')) return jsonResponse(userPayload)
-      throw new Error(`Unexpected request: ${url}`)
-    })
-    vi.stubGlobal('fetch', fetchMock)
+    const fetchMock = mockApi()
     render(<App />)
 
     expect(await screen.findByText('What changed, and why?')).toBeInTheDocument()
@@ -109,10 +118,7 @@ describe('authentication routes', () => {
 
   it('renders Product Intelligence values returned by the analytics APIs', async () => {
     window.history.replaceState({}, '', '/')
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
-      if (url.endsWith('/auth/me')) return jsonResponse(userPayload)
+    const fetchMock = mockApi((url) => {
       if (url.endsWith('/products')) return jsonResponse([{ id: 'product-1', name: 'ShopEase Store', slug: 'store' }])
       if (url.includes('/events?')) return jsonResponse({ items: [], total: 42, limit: 8, offset: 0 })
       if (url.endsWith('/analytics/funnel')) {
@@ -135,13 +141,12 @@ describe('authentication routes', () => {
           interpretation: 'No anomalies.',
         })
       }
-      throw new Error(`Unexpected request: ${url}`)
+      return undefined
     })
-    vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: 'Product Intelligence' }))
+    await user.click(await screen.findByRole('link', { name: 'Product Intelligence' }))
     expect(await screen.findByRole('heading', { name: 'Product performance' })).toBeInTheDocument()
     expect(await screen.findByText('42')).toBeInTheDocument()
     expect(screen.getByText('33.3%')).toBeInTheDocument()
@@ -169,10 +174,7 @@ describe('authentication routes', () => {
 
   it('renders Release Intelligence from real API responses', async () => {
     window.history.replaceState({}, '', '/')
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
-      if (url.endsWith('/auth/me')) return jsonResponse(userPayload)
+    mockApi((url) => {
       if (url.endsWith('/products')) {
         return jsonResponse([{ id: 'product-1', name: 'ShopEase Store', slug: 'store' }])
       }
@@ -217,13 +219,12 @@ describe('authentication routes', () => {
           evidence: 'Temporal association only: the observed difference does not establish causation.',
         })
       }
-      throw new Error(`Unexpected request: ${url}`)
+      return undefined
     })
-    vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: 'Releases' }))
+    await user.click(await screen.findByRole('link', { name: 'Releases' }))
     expect(await screen.findByRole('heading', { name: 'Release timeline' })).toBeInTheDocument()
     await user.click(await screen.findByRole('button', { name: /Checkout Release/i }))
     expect(await screen.findByRole('heading', { name: 'Checkout Release' })).toBeInTheDocument()
@@ -233,31 +234,23 @@ describe('authentication routes', () => {
 
   it('returns to login when a protected API request reports an expired session', async () => {
     window.history.replaceState({}, '', '/')
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
-      if (url.endsWith('/auth/me')) return jsonResponse(userPayload)
+    mockApi((url) => {
       if (url.endsWith('/products')) return jsonResponse({ detail: 'Not authenticated' }, 401)
-      throw new Error(`Unexpected request: ${url}`)
+      return undefined
     })
-    vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
     render(<App />)
 
-    await user.click(await screen.findByRole('button', { name: 'Product Intelligence' }))
+    await user.click(await screen.findByRole('link', { name: 'Product Intelligence' }))
     expect(await screen.findByRole('heading', { name: 'Sign in to MarketOS' })).toBeInTheDocument()
   })
 
   it('rejects invalid credentials with a readable error', async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
-      if (url.endsWith('/auth/me')) return jsonResponse({ detail: 'Not authenticated' }, 401)
+    mockApi((url) => {
       if (url.endsWith('/auth/login')) return jsonResponse({ detail: 'Invalid credentials' }, 401)
       if (url.endsWith('/auth/logout')) return new Response(null, { status: 204 })
-      throw new Error(`Unexpected request: ${url}`)
-    })
-    vi.stubGlobal('fetch', fetchMock)
+      return undefined
+    }, false)
     const user = userEvent.setup()
     render(<App />)
 
@@ -269,95 +262,15 @@ describe('authentication routes', () => {
     expect(screen.queryByText('What changed, and why?')).not.toBeInTheDocument()
   })
 
-  it('renders one parameterized investigation result with evidence provenance', async () => {
-    window.history.replaceState({}, '', '/')
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
-      if (url.endsWith('/auth/me')) return jsonResponse(userPayload)
-      if (url.endsWith('/products')) return jsonResponse([{ id: 'product-1' }])
-      if (url.endsWith('/investigations/run')) {
-        return jsonResponse({
-          status: 'completed',
-          user_input: {
-            product_id: 'product-1',
-            question: 'Why did checkout conversion decrease for mobile users?',
-          },
-          period: { start_at: '2026-12-01T00:00:00Z', end_at: '2026-12-20T00:00:00Z' },
-          period_source: 'model_interpreted',
-          evidence: [{
-            source: 'events',
-            metric: 'segment_conversion',
-            label: 'device=mobile',
-            value: { entered_users: 20, converted_users: 5, conversion_rate: 0.25 },
-            reference_ids: ['product_event:event-1'],
-            status: 'observed',
-            classification: 'database_observation',
-          }],
-          statistical_findings: [],
-          clarification_questions: [],
-          hypothesis_evaluation: 'not_performed',
-          limitations: ['These observations are not causal conclusions.'],
-          product_id: 'product-1',
-          interpretation: {
-            objective: 'Understand a checkout conversion change',
-            product_area: 'Checkout',
-            metrics: ['funnel_conversion'],
-            time_range: { start_at: '2026-12-01T00:00:00Z', end_at: '2026-12-20T00:00:00Z' },
-            event_names: [],
-            funnel_steps: ['app_opened', 'checkout_started', 'payment_completed'],
-            segments: [{ dimension: 'device', value: 'mobile' }],
-            cohorts: ['first_activity'],
-            cohort_periods: 6,
-            feature_keys: ['checkout'],
-            release_ids: [],
-            hypotheses: [{
-              hypothesis: 'The change may be specific to mobile checkout.',
-              evidence_to_check: ['Compare device-level funnel conversion'],
-            }],
-            missing_information: [],
-            ambiguities: [],
-          },
-        })
-      }
-      throw new Error(`Unexpected request: ${url}`)
-    })
-    vi.stubGlobal('fetch', fetchMock)
-    const user = userEvent.setup()
-    render(<App />)
-
-    await user.type(
-      await screen.findByPlaceholderText('Why did checkout conversion decrease after the latest release?'),
-      'Why did checkout conversion decrease for mobile users?',
-    )
-    await user.click(screen.getByRole('button', { name: 'Interpret & retrieve evidence' }))
-
-    expect(await screen.findByRole('heading', { name: /Model-generated interpretation.*unverified/i })).toBeInTheDocument()
-    expect(await screen.findByText('The change may be specific to mobile checkout.')).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { name: /Database-observed evidence/i })).toBeInTheDocument()
-    expect(await screen.findByText('device=mobile')).toBeInTheDocument()
-    expect(await screen.findByText(/product_event:event-1/)).toBeInTheDocument()
-    expect(screen.getByText(/Hypothesis evaluation: not performed/i)).toBeInTheDocument()
-    const runCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/investigations/run'))
-    expect(JSON.parse(String(runCall?.[1]?.body))).toEqual({
-      product_id: 'product-1',
-      question: 'Why did checkout conversion decrease for mobile users?',
-    })
-  })
-
   it('does not present evidence when interpretation is unavailable', async () => {
     window.history.replaceState({}, '', '/')
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      const url = String(input)
-      if (url.endsWith('/auth/csrf')) return jsonResponse({ csrf_token: 'csrf-token' })
-      if (url.endsWith('/auth/me')) return jsonResponse(userPayload)
-      if (url.endsWith('/products')) return jsonResponse([{ id: 'product-1' }])
+    mockApi((url) => {
+      if (url.endsWith('/products')) return jsonResponse([PRODUCT])
       if (url.endsWith('/investigations/run')) {
         return jsonResponse({ detail: 'Gemini is not configured. Set GEMINI_API_KEY.' }, 503)
       }
-      throw new Error(`Unexpected request: ${url}`)
+      return undefined
     })
-    vi.stubGlobal('fetch', fetchMock)
     const user = userEvent.setup()
     render(<App />)
 
@@ -365,9 +278,114 @@ describe('authentication routes', () => {
       await screen.findByPlaceholderText('Why did checkout conversion decrease after the latest release?'),
       'Investigate feedback for checkout',
     )
-    await user.click(screen.getByRole('button', { name: 'Interpret & retrieve evidence' }))
+    await user.click(screen.getByRole('button', { name: 'Investigate' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Gemini is not configured')
-    expect(screen.queryByRole('heading', { name: /Database-observed evidence/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Evidence' })).not.toBeInTheDocument()
+  })
+
+  it('shows an answer with its explanations, evidence and scope', async () => {
+    window.history.replaceState({}, '', '/')
+    const fetchMock = mockApi((url, init) => {
+      if (url.endsWith('/investigations/run')) return jsonResponse(report)
+      if (url.endsWith('/investigations/inv-1') && init?.method === 'PATCH') return jsonResponse({ ...report, rating: 'useful' })
+      return undefined
+    })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.type(await screen.findByLabelText('Your question'), 'Why did checkout conversion decrease?')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Investigate' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Investigate' }))
+
+    expect(await screen.findByRole('heading', { name: report.headline! })).toBeInTheDocument()
+    expect(window.location.pathname).toBe('/investigations/inv-1')
+    expect(screen.getByText('Dec 1–Dec 10 with Dec 10–Dec 20')).toBeInTheDocument()
+    const verdicts = screen.getAllByText(/^(Supported|Contradicted)$/).map((item) => item.textContent?.trim())
+    expect(verdicts).toEqual(['Supported', 'Contradicted'])
+    expect(screen.getByText('iOS did not change.')).toBeInTheDocument()
+    expect(screen.getByText(/App store, Dec 15, synthetic/)).toBeInTheDocument()
+
+    await user.click(screen.getAllByRole('button', { name: 'Show evidence E2' })[0])
+    expect(document.activeElement).toHaveAttribute('id', 'evidence-E2')
+
+    await user.click(screen.getByRole('button', { name: 'Useful' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Useful' })).toHaveAttribute('aria-pressed', 'true'))
+
+    const run = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/investigations/run'))
+    expect(JSON.parse(String(run?.[1]?.body))).toEqual({ product_id: 'product-1', question: 'Why did checkout conversion decrease?' })
+  })
+
+  it('asks for more detail instead of showing an answer', async () => {
+    window.history.replaceState({}, '', '/')
+    mockApi((url) => url.endsWith('/investigations/run')
+      ? jsonResponse({ ...report, id: 'inv-2', status: 'clarification_required', headline: null, interpretation: null, evidence: [], claims: [], hypotheses: [], citations: [], conflicts: [], next_steps: [], trace: [], sufficiency: null, clarification_questions: ['Which metric do you mean?'] })
+      : undefined)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(await screen.findByLabelText('Your question'), 'What about it?')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Investigate' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Investigate' }))
+    expect(await screen.findByText('Which metric do you mean?')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Evidence' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Your question')).toHaveValue('What about it?')
+  })
+
+  it('opens a saved report from its address and deletes it after confirmation', async () => {
+    window.history.replaceState({}, '', '/investigations/inv-1')
+    const fetchMock = mockApi((url, init) => {
+      if (url.endsWith('/investigations/inv-1')) return init?.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonResponse(report)
+      if (url.includes('/investigations?')) return jsonResponse({ items: [], total: 0 })
+      return undefined
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Delete' }))
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText(/Nothing here yet/)).toBeInTheDocument()
+  })
+
+  it('offers sample data when there is no product, then uses it', async () => {
+    window.history.replaceState({}, '', '/')
+    let seeded = false
+    mockApi((url, init) => {
+      if (url.endsWith('/products')) return jsonResponse(seeded ? [PRODUCT] : [])
+      if (url.endsWith('/demo/seed') && init?.method === 'POST') { seeded = true; return jsonResponse({ product_id: 'product-1' }, 201) }
+      return undefined
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Load the ShopEase sample' }))
+    expect(await screen.findByLabelText('Your question')).toBeInTheDocument()
+    expect(screen.getByLabelText('Product')).toHaveValue('product-1')
+  })
+
+  it('starts the demo without an account only when the server allows it', async () => {
+    mockApi((url) => {
+      if (url.endsWith('/config')) return jsonResponse({ demo_mode: true, interpreter: 'built-in rules' })
+      if (url.endsWith('/demo/session')) return jsonResponse(authPayload, 201)
+      return undefined
+    }, false)
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Try the demo' }))
+    expect(await screen.findByText('What changed, and why?')).toBeInTheDocument()
+  })
+
+  it('searches feedback by meaning', async () => {
+    window.history.replaceState({}, '', '/voice')
+    const item = { id: 'f1', source: 'survey', text: 'Card was declined twice.', submitted_at: '2026-12-10T00:00:00Z', is_synthetic: true, sentiment: 'negative', feature_key: 'payments' }
+    const fetchMock = mockApi((url) => {
+      if (url.includes('/feedback/clusters/list')) return jsonResponse([])
+      if (url.includes('/feedback/search?')) return jsonResponse([{ score: 1, matched_words: false, matched_meaning: true, feedback: item }])
+      if (url.includes('/feedback?')) return jsonResponse({ items: [], total: 0 })
+      return undefined
+    })
+    const user = userEvent.setup()
+    render(<App />)
+    await user.type(await screen.findByLabelText('Search feedback'), 'payment rejected{Enter}')
+    expect(await screen.findByText('Card was declined twice.')).toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('q=payment%20rejected'))).toBe(true)
   })
 })

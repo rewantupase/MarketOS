@@ -24,6 +24,7 @@ export interface AuthContextValue {
   initializationError: string | null
   login: (credentials: Credentials) => Promise<void>
   register: (registration: Registration) => Promise<void>
+  startDemo: () => Promise<void>
   logout: () => Promise<void>
 }
 

@@ -1,6 +1,7 @@
 import { Activity, ArrowRight, LoaderCircle } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { useApi } from '../components/useApi'
 import { useAuth } from './useAuth'
 
 interface AuthPageProps {
@@ -9,12 +10,26 @@ interface AuthPageProps {
 
 export function AuthPage({ mode }: AuthPageProps) {
   const isRegister = mode === 'register'
-  const { user, loading: restoring, initializationError, login, register } = useAuth()
+  const { user, loading: restoring, initializationError, login, register, startDemo } = useAuth()
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const config = useApi<{ demo_mode: boolean }>('/config')
 
   if (user) return <Navigate to="/" replace />
+
+  async function demo() {
+    setBusy(true)
+    setError('')
+    try {
+      await startDemo()
+      navigate('/', { replace: true })
+    } catch (demoError) {
+      setError(demoError instanceof Error ? demoError.message : 'The demo could not start. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -47,13 +62,21 @@ export function AuthPage({ mode }: AuthPageProps) {
     <main className="auth-page">
       <section className="auth-card">
         <div className="auth-brand"><span><Activity size={18} /></span> MarketOS</div>
-        <p className="auth-eyebrow">{isRegister ? 'Create your workspace' : 'Welcome back'}</p>
         <h1>{isRegister ? 'Start investigating' : 'Sign in to MarketOS'}</h1>
         <p className="auth-subtitle">
-          {isRegister ? 'Set up your ShopEase product intelligence workspace.' : 'Continue to your product intelligence workspace.'}
+          {isRegister ? 'You can load sample data after this.' : 'Find out what changed in your product, and why.'}
         </p>
         {initializationError && <p className="form-error" role="alert">{initializationError}</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
+
+        {config.data?.demo_mode && (
+          <div className="demo-start">
+            <button type="button" className="auth-submit" disabled={busy || restoring} onClick={() => void demo()}>
+              {busy ? <><LoaderCircle className="spin" size={16} /> Preparing the demo…</> : <>Try the demo <ArrowRight size={16} /></>}
+            </button>
+            <p>No account needed. You get your own copy with sample data.</p>
+          </div>
+        )}
 
         <form onSubmit={submit}>
           {isRegister && (
@@ -64,7 +87,7 @@ export function AuthPage({ mode }: AuthPageProps) {
               </label>
               <label>
                 Workspace name
-                <input name="workspace_name" defaultValue="ShopEase" minLength={2} maxLength={200} required />
+                <input name="workspace_name" minLength={2} maxLength={200} required />
               </label>
             </>
           )}
@@ -93,7 +116,6 @@ export function AuthPage({ mode }: AuthPageProps) {
           <Link to={isRegister ? '/login' : '/register'}>{isRegister ? 'Sign in' : 'Create an account'}</Link>
         </p>
       </section>
-      <p className="auth-footer">Evidence-backed product decisions start here.</p>
     </main>
   )
 }

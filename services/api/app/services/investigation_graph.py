@@ -320,7 +320,13 @@ def describe(response: InvestigationRunResponse) -> tuple[str, list[str]]:
             return (f"No group shows a reliable decline. Overall, the share of new users returning within 14 days went from "
                     f"{pct(overall['earlier']['rate'])} to {pct(overall['recent']['rate'])}."), ids
     if first.source == "cohorts" and value.get("cohorts"):
-        return f"{sum(row['users'] for row in value['cohorts']):,} users across {len(value['cohorts'])} weekly cohorts.", ids
+        week_one = [(row["users"], period["active_users"]) for row in value["cohorts"] for period in row["periods"]
+                    if period["period_index"] == 1 and period["complete"]]
+        users = sum(size for size, _ in week_one)
+        if users:
+            returned = sum(active for _, active in week_one)
+            return f"{pct(returned / users)} of users came back the week after they first appeared ({returned:,} of {users:,}).", ids
+        return f"{sum(row['users'] for row in value['cohorts']):,} users across {len(value['cohorts'])} weekly cohorts, but no cohort is old enough to measure a return.", ids
     if "unique_users" in value:
         return f"{value['unique_users']:,} different users had a {value['event_name'].replace('_', ' ')} event{when}.", ids
     if "event_count" in value:

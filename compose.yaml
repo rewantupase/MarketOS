@@ -34,7 +34,8 @@ services:
       MARKETOS_ENV: ${MARKETOS_ENV:-development}
       JWT_SECRET: ${MARKETOS_JWT_SECRET:-change-this-in-production}
       CORS_ORIGINS: http://localhost:5173
-      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      MARKETOS_DEMO_MODE: ${MARKETOS_DEMO_MODE:-false}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}

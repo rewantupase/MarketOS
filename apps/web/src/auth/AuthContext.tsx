@@ -70,14 +70,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setInitializationError(null)
   }
 
+  async function startDemo() {
+    const response = await apiRequest<AuthResponse>('/demo/session', { method: 'POST' })
+    setCsrfToken(response.csrf_token)
+    setUser(response.user)
+    setInitializationError(null)
+  }
+
   async function logout() {
     await apiRequest<void>('/auth/logout', { method: 'POST' })
     setCsrfToken(null)
     setUser(null)
+    // Signing out clears the CSRF cookie, so fetch a new pair for the next sign-in.
+    apiRequest<{ csrf_token: string }>('/auth/csrf').then(({ csrf_token }) => setCsrfToken(csrf_token)).catch(() => undefined)
   }
 
   return (
-    <AuthContext.Provider value={{ user, loading, initializationError, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, initializationError, login, register, startDemo, logout }}>
       {children}
     </AuthContext.Provider>
   )

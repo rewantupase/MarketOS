@@ -1,130 +1,78 @@
-import { useEffect, useState } from 'react'
-import { LoaderCircle } from 'lucide-react'
-import { apiRequest } from '../../lib/api'
+import { useState, type FormEvent } from 'react'
+import { ErrorNote, Loading, NoProduct } from '../../components/ui'
+import { useApi } from '../../components/useApi'
+import { day, number, sentence } from '../../lib/format'
+import { useProducts } from '../../products/product-context'
 
-interface Product { id: string; name: string }
 interface Feedback {
   id: string
-  feedback_id: string
   source: string
   text: string
   submitted_at: string
   is_synthetic: boolean
   sentiment: string
-  sentiment_confidence: number
-  primary_topic: string
-  topics: string[]
-  issue_category: string
   feature_key: string | null
-  summary: string | null
 }
 interface FeedbackPage { items: Feedback[]; total: number }
-interface Cluster {
-  id: string
-  title: string
-  description: string
-  primary_topic: string
-  dominant_sentiment: string
-  feedback_count: number
-  representative_feedback: string[]
-  first_seen_at: string
-  latest_at: string
-}
+interface Hit { score: number; matched_words: boolean; matched_meaning: boolean; feedback: Feedback }
+interface Cluster { id: string; primary_topic: string; dominant_sentiment: string; feedback_count: number; latest_at: string }
+
+const PAGE = 25
 
 export default function CustomerVoice() {
-  const [products, setProducts] = useState<Product[]>([])
-  const [productId, setProductId] = useState('')
-  const [page, setPage] = useState<FeedbackPage | null>(null)
-  const [clusters, setClusters] = useState<Cluster[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const { products, productId, loading } = useProducts()
+  const [sentiment, setSentiment] = useState('')
+  const [topic, setTopic] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [query, setQuery] = useState('')
+  const product = `product_id=${encodeURIComponent(productId)}`
+  const filters = `${product}${sentiment ? `&sentiment=${sentiment}` : ''}`
+  const page = useApi<FeedbackPage>(productId && !query ? `/feedback?${filters}${topic ? `&topic=${encodeURIComponent(topic)}` : ''}&limit=${PAGE}&offset=${offset}` : null)
+  const hits = useApi<Hit[]>(productId && query ? `/feedback/search?${filters}&q=${encodeURIComponent(query)}` : null)
+  const clusters = useApi<Cluster[]>(productId ? `/feedback/clusters/list?${product}` : null)
+  if (!loading && products.length === 0) return <div className="page"><NoProduct /></div>
 
-  useEffect(() => {
-    apiRequest<Product[]>('/products')
-      .then((items) => {
-        setProducts(items)
-        if (items.length) setProductId(items[0].id)
-        else setLoading(false)
-      })
-      .catch((requestError) => {
-        setError(requestError instanceof Error ? requestError.message : 'Unable to load feedback')
-        setLoading(false)
-      })
-  }, [])
+  function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const text = String(new FormData(event.currentTarget).get('q')).trim()
+    setQuery(text.length >= 2 ? text : '')
+  }
 
-  useEffect(() => {
-    if (!productId) return
-    let active = true
-    Promise.all([
-      apiRequest<FeedbackPage>(`/feedback?product_id=${encodeURIComponent(productId)}&limit=50&offset=0`),
-      apiRequest<Cluster[]>(`/feedback/clusters/list?product_id=${encodeURIComponent(productId)}`),
-    ])
-      .then(([feedback, issueClusters]) => {
-        if (!active) return
-        setPage(feedback)
-        setClusters(issueClusters)
-      })
-      .catch((requestError) => {
-        if (active) setError(requestError instanceof Error ? requestError.message : 'Unable to load customer voice')
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [productId])
-
-  const positive = page?.items.filter((item) => item.sentiment === 'positive').length ?? 0
-  const neutral = page?.items.filter((item) => item.sentiment === 'neutral').length ?? 0
-  const negative = page?.items.filter((item) => item.sentiment === 'negative').length ?? 0
-
+  const rows = query ? hits.data?.map((hit) => hit.feedback) : page.data?.items
   return (
-    <div className="ri-page">
-      <div className="ri-toolbar">
-        <div><p>Customer intelligence</p><h2>Customer Voice</h2></div>
-        <select aria-label="Feedback product" value={productId} onChange={(event) => {
-          setLoading(true)
-          setProductId(event.target.value)
-        }}>
-          {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
+    <div className="page">
+      <form className="search-row" onSubmit={search}>
+        <input type="search" name="q" aria-label="Search feedback" placeholder="Search by meaning, for example “card was rejected”" maxLength={300}
+          onChange={(event) => { if (!event.target.value) setQuery('') }} />
+        <select aria-label="Sentiment" value={sentiment} onChange={(event) => { setSentiment(event.target.value); setOffset(0) }}>
+          <option value="">Any sentiment</option><option value="negative">Negative</option><option value="neutral">Neutral</option><option value="positive">Positive</option>
         </select>
+        <button className="pi-primary">Search</button>
+      </form>
+      <ErrorNote>{page.error || hits.error || clusters.error}</ErrorNote>
+      <div className="voice-layout">
+        <section className="card panel"><h3>Topics</h3>
+          <ul className="topics">
+            <li><button aria-pressed={!topic} onClick={() => { setTopic(''); setOffset(0) }}><span>All topics</span></button></li>
+            {clusters.data?.map((cluster) => (
+              <li key={cluster.id}><button aria-pressed={topic === cluster.primary_topic} disabled={Boolean(query)} onClick={() => { setTopic(cluster.primary_topic); setOffset(0) }}>
+                <span>{sentence(cluster.primary_topic)}</span><small>{number(cluster.feedback_count)}, mostly {cluster.dominant_sentiment}</small></button></li>
+            ))}
+          </ul>
+        </section>
+        <section className="card panel"><h3>{query ? `Closest to “${query}”` : 'Feedback'}</h3>
+          {!rows ? <Loading>Loading feedback…</Loading> : rows.length === 0 ? <p className="quiet">{query ? 'Nothing close to that was found.' : 'No feedback matches these filters.'}</p> : (
+            <ul className="voices">{rows.map((item) => (
+              <li key={item.id}><p>{item.text}</p><small><span className={`tone ${item.sentiment}`}>{sentence(item.sentiment)}</span> {sentence(item.source)}, {day(item.submitted_at)}{item.feature_key ? `, ${item.feature_key}` : ''}{item.is_synthetic ? ', synthetic' : ''}</small></li>
+            ))}</ul>
+          )}
+          {!query && page.data && page.data.total > PAGE && (
+            <div className="pager"><button disabled={offset === 0} onClick={() => setOffset(offset - PAGE)}>Newer</button>
+              <span>{offset + 1}–{Math.min(offset + PAGE, page.data.total)} of {number(page.data.total)}</span>
+              <button disabled={offset + PAGE >= page.data.total} onClick={() => setOffset(offset + PAGE)}>Older</button></div>
+          )}
+        </section>
       </div>
-      {error && <div className="ri-error" role="alert">{error}</div>}
-      {loading ? (
-        <div className="ri-loading"><LoaderCircle className="spin" size={18} /> Loading customer feedback…</div>
-      ) : (
-        <>
-          <div className="ri-metrics">
-            <article><span>Total feedback</span><strong>{page?.total ?? 0}</strong><small>Matching records</small></article>
-            <article><span>Positive</span><strong>{positive}</strong><small>On current page</small></article>
-            <article><span>Neutral</span><strong>{neutral}</strong><small>On current page</small></article>
-            <article><span>Negative</span><strong>{negative}</strong><small>On current page</small></article>
-          </div>
-          <div className="ri-layout">
-            <section className="ri-timeline">
-              <div className="ri-detail-heading"><h3>Issue clusters</h3></div>
-              {clusters.length === 0 ? <p className="ri-detail-empty">No feedback clusters available.</p> : clusters.map((cluster) => (
-                <article className="ri-release-row" key={cluster.id}>
-                  <span className="ri-release-dot" />
-                  <div><strong>{cluster.title}</strong><small>{cluster.feedback_count} records · {cluster.dominant_sentiment}</small></div>
-                  <span className="ri-status">{cluster.primary_topic}</span>
-                </article>
-              ))}
-            </section>
-            <section className="ri-detail">
-              <div className="ri-detail-heading"><h3>Feedback explorer</h3></div>
-              {(page?.items.length ?? 0) === 0 ? <p className="ri-detail-empty">No feedback records in this period.</p> : page?.items.map((item) => (
-                <article className="ri-list-row" key={item.id}>
-                  <strong>{item.summary ?? item.text}</strong>
-                  <span>{item.source} · {item.sentiment} · {item.primary_topic}{item.feature_key ? ` · ${item.feature_key}` : ''}{item.is_synthetic ? ' · synthetic' : ''}</span>
-                  <p>{item.text}</p>
-                </article>
-              ))}
-            </section>
-          </div>
-        </>
-      )}
     </div>
   )
 }

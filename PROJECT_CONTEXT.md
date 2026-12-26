@@ -4,13 +4,7 @@ MarketOS is a product intelligence platform for evidence-backed analysis of prod
 
 ## Current implementation
 
-- Phase 1 authentication and workspace foundation are implemented.
-- Core Phase 2 event ingestion, synthetic journey generation, funnel and segment analytics, activity/registration/purchase cohorts, anomaly observations, and the Product Intelligence UI are implemented.
-- Phase 3 release, PR, feature, deployment, timeline, and before/after impact APIs and UI are implemented.
-- Phase 4 feedback ingestion, deterministic processing, clustering and Customer Voice UI are implemented.
-- Phase 5 experiment records, two-proportion impact analysis and cross-phase evidence retrieval are implemented.
-- Work Package 2 adds an optional Gemini provider and a validated natural-language investigation-intent endpoint. AI hypotheses are presented separately from deterministic database evidence.
-- Production-scale PostgreSQL runtime verification remains blocked because Docker/PostgreSQL are unavailable.
+See [PROJECT_STATUS.md](PROJECT_STATUS.md) for what is implemented, measured and unverified. This file explains concepts and does not track status.
 
 ## Repository boundaries
 
@@ -22,6 +16,9 @@ MarketOS is a product intelligence platform for evidence-backed analysis of prod
 - `services/api/app/services`: event ingestion, synthetic generation, and deterministic analytics.
 - `services/api/app/services/llm_provider.py`: optional Gemini REST provider abstraction, retry/timeout handling, and test mock.
 - `services/api/app/services/question_interpretation.py`: prompt assembly and strict Pydantic/catalog validation for natural-language intent.
+- `services/api/app/services/investigation_graph.py`, `diagnostics.py`, `hypothesis_evaluation.py`: evidence collection, tested explanations and claims.
+- `services/api/app/services/evaluation.py`: labelled questions and scoring.
+- `apps/browser-demo`: the static build that runs the API in the browser.
 - `services/api/alembic`: reversible schema migration history.
 - `services/api/tests` and `apps/web/src`: focused backend and frontend tests.
 
@@ -47,17 +44,17 @@ The backend optionally loads `GEMINI_API_KEY` as a Pydantic `SecretStr`; the app
 
 `POST /api/v1/investigations/interpret` remains an interpretation-only API. The end-to-end SPA flow uses authenticated `POST /api/v1/investigations/run`: it loads the authorized product's feature, release, and observed event-name catalogs; obtains a validated intent; and only then dispatches supported fields to deterministic analytics. Model-generated SQL is neither requested nor executed.
 
-The orchestration supports product event counts and unique users, configured funnel/segment conversion, first-activity/registration/first-purchase cohorts, negative feedback volume, rolling event anomalies, and deployment-anchored release comparisons. Model-selected dates are applied; an absent range is labeled as the default recent 30 days. Feature/product-area scopes apply only where the underlying event or feedback data supports them. Unsupported combinations, missing observed event/funnel references, ambiguous plans, and metrics lacking persisted source data request clarification rather than silently using a different metric.
+Model-selected dates are applied; an absent range is labeled as the default recent 30 days. Feature and product-area scopes apply only where the data supports them. Unsupported combinations, unknown events, ambiguous plans and metrics without source data request clarification rather than silently using a different metric.
 
-Run responses distinguish the user question, model-generated intent/hypotheses, database observations, and statistical anomaly observations. Each evidence item reports whether matching observations exist. Source IDs are returned for sampled event/feedback rows and release/deployment records. Hypothesis evaluation is explicitly `not_performed`; the system does not produce causal conclusions. Experiment uplift requests require arm-level outcome data not stored by the current experiment model and therefore request clarification. The old `/investigations/evidence` route is deprecated and retained for compatibility; the SPA does not use it.
-
-Automated tests use an injectable mock provider and HTTP transport; they require no Gemini key. No real Gemini request has yet been verified. LangGraph, vector retrieval, embeddings, and Langfuse remain unimplemented; Qdrant and Langfuse environment variables are not consumed by the application.
+With `LLM_PROVIDER=auto` and no key, `local_interpreter.py` reads the question with rules. It understands a limited set of phrasings and asks for clarification otherwise. Both interpreters produce the same validated intent. Automated tests use a mock provider and need no key. No real Gemini request has been verified.
 
 ## Investigation orchestration
 
 The `/investigations/run` route combines intent interpretation and deterministic evidence retrieval in one backend request. It checks product/workspace ownership before calling the provider, loads only that product's catalogs, validates model-selected event names and funnel steps against observed event data, and passes the resulting plan to `services/investigation_orchestration.py`. The service calls existing funnel/cohort/anomaly logic and uses workspace/product-scoped SQL for feedback, event aggregates, and release/deployment evidence. There is no model-generated query execution.
 
-Queries that cannot safely be mapped return `clarification_required` with no evidence queries. Zero matching records return `insufficient_evidence`, preserving the measured zero while avoiding a positive finding. Rolling-baseline anomalies use `observed_statistical_anomaly` and `confirmed_product_issue: false`. Other evidence is descriptive. Model hypotheses remain proposals; contradiction detection, hypothesis evaluation, causal inference, and agentic investigation are not implemented. PostgreSQL verification must use `MARKETOS_TEST_DATABASE_URL` pointed at an isolated database whose name ends in `_test`; absent that setting, pytest deliberately uses in-memory SQLite.
+Queries that cannot safely be mapped return `clarification_required` with no evidence queries. Zero matching records return `insufficient_evidence`. Questions about a change continue through the investigation graph described in [ARCHITECTURE.md](ARCHITECTURE.md#investigation-graph), which tests explanations and links each claim to evidence. No verdict is presented as proof of a cause.
+
+PostgreSQL tests use `MARKETOS_TEST_DATABASE_URL`, which must name an isolated database ending in `_test`. Without it, pytest uses in-memory SQLite.
 
 ## Validation commands
 
@@ -75,4 +72,4 @@ npm run build
 npm run lint
 ```
 
-PostgreSQL and the 2-million-event generator target remain environment-blocked; Docker Desktop was unavailable and installation requires local administrator authorization. Redis is optional and the health endpoint reports reachability without making Redis a startup dependency.
+Redis is optional and the health endpoint reports reachability without making Redis a startup dependency.

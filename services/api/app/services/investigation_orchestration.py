@@ -193,7 +193,7 @@ def _evidence(
 
 def _value_has_observations(source: str, value: dict[str, Any]) -> bool:
     if source == "events":
-        if any(value.get(key, 0) for key in ("event_count", "unique_users", "entered_users")):
+        if any(value.get(key, 0) for key in ("event_count", "unique_users", "entered_users", "groups_compared")):
             return True
         return any(point.get("value") not in (None, 0) for point in value.get("points", []))
     if source == "feedback":
@@ -552,7 +552,7 @@ def _run_anomaly_metric(
         _evidence(
             "events",
             "anomaly_activity",
-            f"Rolling-baseline activity for {event_name}",
+            f"Daily {event_name.replace('_', ' ')} events against the recent average",
             {
                 "event_name": event_name,
                 "points": points,
@@ -855,10 +855,9 @@ def run_parameterized_investigation(
             )
 
     limitations = [
-        "Database evidence is descriptive unless explicitly classified as a statistical anomaly.",
-        "Statistical anomalies are observations, not confirmed product issues or causes.",
-        "Model-generated hypotheses are not evaluated by this workflow; no causal conclusions are produced.",
-        "Aggregate event and cohort results do not expose every contributing record ID.",
+        "This answer describes what was recorded; no causal conclusions are drawn from it.",
+        "An unusual day is a statistical observation, not a confirmed problem or cause.",
+        "Totals cover many records, so not every contributing record is listed.",
     ]
     for index, item in enumerate(evidence, start=1):
         item.id = f"E{index}"

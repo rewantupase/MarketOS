@@ -107,3 +107,29 @@ def test_viewers_can_investigate_but_not_write(client):
     run = client.post("/api/v1/investigations/run", headers=headers, json={"product_id": product_id, "question": "What is our checkout conversion?"})
     assert run.status_code == 200 and run.json()["claims"]
     assert client.delete(f"/api/v1/investigations/{run.json()['id']}", headers=headers).status_code == 403
+
+
+def test_retention_headline_matches_the_cohorts(client):
+    headers = register(client)
+    product_id = seed(client, headers)
+    report = client.post("/api/v1/investigations/run", headers=headers, json={
+        "product_id": product_id, "question": "What is weekly retention by registration cohort?",
+    }).json()
+    assert report["status"] == "completed", report
+    cohorts = next(item for item in report["evidence"] if item["source"] == "cohorts")["value"]["cohorts"]
+    first_week = [(row["users"], period["active_users"]) for row in cohorts for period in row["periods"]
+                  if period["period_index"] == 1 and period["complete"]]
+    users, returned = sum(size for size, _ in first_week), sum(active for _, active in first_week)
+    assert users > 0
+    assert f"({returned:,} of {users:,})" in report["headline"]
+    assert "came back the week after" in report["headline"]
+
+
+def test_group_difference_test_counts_as_evidence(client):
+    headers = register(client)
+    product_id = seed(client, headers)
+    report = client.post("/api/v1/investigations/run", headers=headers, json={
+        "product_id": product_id, "question": "What is checkout conversion by operating system?",
+    }).json()
+    test = next(item for item in report["evidence"] if item["metric"] == "segment_difference")
+    assert test["status"] == "observed" and test["value"]["groups_compared"] >= 2

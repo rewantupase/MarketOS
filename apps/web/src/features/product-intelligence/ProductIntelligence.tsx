@@ -1,9 +1,7 @@
 import {
   AlertTriangle,
   ArrowUpRight,
-  BarChart3,
   LoaderCircle,
-  Plus,
   RefreshCw,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -13,19 +11,15 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts'
+import { NoProduct } from '../../components/ui'
 import { apiRequest } from '../../lib/api'
-
-interface Product {
-  id: string
-  name: string
-  slug: string
-}
+import { sentence } from '../../lib/format'
+import { useProducts } from '../../products/product-context'
 
 interface EventItem {
   id: string
@@ -139,13 +133,13 @@ const DATE_RANGES = [
   { days: 7, label: 'Last 7 days' },
   { days: 14, label: 'Last 14 days' },
   { days: 30, label: 'Last 30 days' },
+  { days: 90, label: 'Last 90 days' },
 ]
 const COHORT_DEFINITIONS = [
   { value: 'first_activity', label: 'First activity' },
   { value: 'registration', label: 'Registration' },
   { value: 'first_purchase', label: 'First purchase' },
 ]
-const CHART_COLORS = ['#176b5b', '#418d7d', '#70a99b', '#a8c9c1', '#c2d8d2', '#dce9e6']
 
 function selectedDateRange(days: number) {
   const endAt = new Date()
@@ -223,36 +217,14 @@ async function loadDashboard(
 }
 
 function ProductIntelligence() {
-  const [products, setProducts] = useState<Product[]>([])
-  const [selectedProductId, setSelectedProductId] = useState('')
+  const { products, productId: selectedProductId, loading: loadingProducts } = useProducts()
   const [dimension, setDimension] = useState('device')
   const [dateRangeDays, setDateRangeDays] = useState(30)
   const [cohortDefinition, setCohortDefinition] = useState('first_activity')
   const [data, setData] = useState<DashboardData | null>(null)
   const [loadedQueryKey, setLoadedQueryKey] = useState('')
-  const [loadingProducts, setLoadingProducts] = useState(true)
   const [loadingData, setLoadingData] = useState(false)
-  const [creatingProduct, setCreatingProduct] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    let active = true
-    apiRequest<Product[]>('/products')
-      .then((availableProducts) => {
-        if (!active) return
-        setProducts(availableProducts)
-        if (availableProducts.length > 0) setSelectedProductId(availableProducts[0].id)
-      })
-      .catch((requestError: unknown) => {
-        if (active) setError(requestError instanceof Error ? requestError.message : 'Unable to load products')
-      })
-      .finally(() => {
-        if (active) setLoadingProducts(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
 
   useEffect(() => {
     if (!selectedProductId) return
@@ -288,23 +260,6 @@ function ProductIntelligence() {
     }
   }
 
-  async function createDemoProduct() {
-    setCreatingProduct(true)
-    setError('')
-    try {
-      const product = await apiRequest<Product>('/products', {
-        method: 'POST',
-        body: JSON.stringify({ name: 'ShopEase Store', slug: 'store' }),
-      })
-      setProducts((current) => [...current, product])
-      setSelectedProductId(product.id)
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'Unable to create product')
-    } finally {
-      setCreatingProduct(false)
-    }
-  }
-
   const trendData = useMemo(
     () => data?.trends.points.map((point) => ({
       ...point,
@@ -320,29 +275,14 @@ function ProductIntelligence() {
     return <div className="pi-loading"><LoaderCircle className="spin" size={20} /> Loading products…</div>
   }
 
-  if (products.length === 0) {
-    return (
-      <section className="pi-empty">
-        <div className="pi-empty-icon"><BarChart3 size={22} /></div>
-        <h2>Start with a product</h2>
-        <p>Create the ShopEase demo product, then generate or ingest events to see real product analytics.</p>
-        {error && <p className="pi-error" role="alert">{error}</p>}
-        <button className="pi-primary" disabled={creatingProduct} onClick={createDemoProduct}>
-          {creatingProduct ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}
-          Create ShopEase product
-        </button>
-      </section>
-    )
-  }
+  if (products.length === 0) return <NoProduct />
 
-  const selectedProduct = products.find((product) => product.id === selectedProductId)
   const anomaly = displayData?.anomalies.anomalies[0]
 
   return (
     <div className="pi-page">
       <div className="pi-toolbar">
         <div>
-          <p>Behavioural analytics</p>
           <h2>Product performance</h2>
         </div>
         <div className="pi-controls">
@@ -357,16 +297,6 @@ function ProductIntelligence() {
             {DATE_RANGES.map((range) => (
               <option key={range.days} value={range.days}>{range.label}</option>
             ))}
-          </select>
-          <select
-            aria-label="Product"
-            value={selectedProductId}
-            onChange={(event) => {
-              setError('')
-              setSelectedProductId(event.target.value)
-            }}
-          >
-            {products.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
           </select>
           <button
             className="pi-icon-button"
@@ -395,7 +325,7 @@ function ProductIntelligence() {
             <article className="pi-metric-card">
               <span>Funnel entrants</span>
               <strong>{displayData.funnel.entered_users.toLocaleString()}</strong>
-              <small>Unique users in sequence</small>
+              <small>Users who opened the app</small>
             </article>
             <article className="pi-metric-card">
               <span>Checkout completion</span>
@@ -403,9 +333,9 @@ function ProductIntelligence() {
               <small>{displayData.funnel.converted_users.toLocaleString()} completed</small>
             </article>
             <article className="pi-metric-card">
-              <span>Tracked product</span>
-              <strong className="pi-product-name">{selectedProduct?.name ?? 'Product'}</strong>
-              <small>{dateRangeDays}-day analysis</small>
+              <span>Unusual days</span>
+              <strong>{displayData.anomalies.anomalies.length}</strong>
+              <small>In daily checkout conversion</small>
             </article>
           </div>
 
@@ -424,8 +354,8 @@ function ProductIntelligence() {
                     </linearGradient>
                   </defs>
                   <CartesianGrid stroke="#edf0f3" vertical={false} />
-                  <XAxis dataKey="dayLabel" tickLine={false} axisLine={false} tick={{ fill: '#98a2b3', fontSize: 11 }} />
-                  <YAxis domain={[0, 1]} tickFormatter={(value: number) => `${Math.round(value * 100)}%`} tickLine={false} axisLine={false} tick={{ fill: '#98a2b3', fontSize: 11 }} />
+                  <XAxis dataKey="dayLabel" tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
+                  <YAxis domain={[0, 1]} tickFormatter={(value: number) => `${Math.round(value * 100)}%`} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
                   <Tooltip formatter={(value) => percent(Number(value))} />
                   <Area type="monotone" dataKey="conversion_rate" name="Conversion" stroke="#176b5b" strokeWidth={2} fill="url(#conversionFill)" />
                 </AreaChart>
@@ -435,17 +365,15 @@ function ProductIntelligence() {
 
           <div className="pi-grid-two">
             <section className="pi-chart-card">
-              <div className="pi-section-heading"><div><h3>Conversion funnel</h3><p>Sequential unique users, last {dateRangeDays} days</p></div></div>
+              <div className="pi-section-heading"><div><h3>Conversion funnel</h3><p>Users reaching each step in order, last {dateRangeDays} days</p></div></div>
               <div className="pi-chart pi-funnel-chart">
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={displayData.funnel.steps} margin={{ top: 10, right: 14, bottom: 8, left: -15 }}>
+                  <BarChart data={displayData.funnel.steps} margin={{ top: 10, right: 14, bottom: 8, left: 8 }}>
                     <CartesianGrid stroke="#edf0f3" vertical={false} />
-                    <XAxis dataKey="event_name" interval={0} angle={-20} textAnchor="end" height={56} tickLine={false} axisLine={false} tick={{ fill: '#768195', fontSize: 10 }} />
-                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: '#98a2b3', fontSize: 11 }} />
+                    <XAxis dataKey="event_name" tickFormatter={sentence} interval={0} angle={-20} textAnchor="end" height={70} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
+                    <YAxis allowDecimals={false} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
                     <Tooltip />
-                    <Bar dataKey="users" name="Users" radius={[4, 4, 0, 0]}>
-                      {displayData.funnel.steps.map((step, index) => <Cell key={step.event_name} fill={CHART_COLORS[index % CHART_COLORS.length]} />)}
-                    </Bar>
+                    <Bar dataKey="users" name="Users" fill="#1a8a70" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -465,10 +393,10 @@ function ProductIntelligence() {
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={displayData.segments.segments} margin={{ top: 10, right: 12, bottom: 8, left: -12 }}>
                     <CartesianGrid stroke="#edf0f3" vertical={false} />
-                    <XAxis dataKey="segment" tickLine={false} axisLine={false} tick={{ fill: '#768195', fontSize: 10 }} />
-                    <YAxis domain={[0, 1]} tickFormatter={(value: number) => `${Math.round(value * 100)}%`} tickLine={false} axisLine={false} tick={{ fill: '#98a2b3', fontSize: 11 }} />
+                    <XAxis dataKey="segment" tickFormatter={(value: string | null) => sentence(value ?? 'unknown')} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
+                    <YAxis domain={[0, 1]} tickFormatter={(value: number) => `${Math.round(value * 100)}%`} tickLine={false} axisLine={false} tick={{ fill: '#5b6779', fontSize: 11 }} />
                     <Tooltip formatter={(value) => percent(Number(value))} />
-                    <Bar dataKey="overall_conversion_rate" name="Conversion" fill="#418d7d" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="overall_conversion_rate" name="Conversion" fill="#1a8a70" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

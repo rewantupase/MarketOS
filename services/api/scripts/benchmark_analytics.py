@@ -22,6 +22,7 @@ from app.config import get_settings
 from app.database import Base
 from app.models import Product, Workspace
 from app.services.cohort_analytics import first_activity_cohorts, segment_retention
+from app.services.diagnostics import collect_diagnostics
 from app.services.funnel_analytics import daily_sequential_funnel_counts, funnel_counts_by_segment, sequential_funnel_counts
 from app.services.local_interpreter import FUNNELS
 from app.services.overview import build_overview
@@ -31,11 +32,11 @@ STEPS = FUNNELS["checkout"]
 GENERATE = """
 INSERT INTO product_events (id, workspace_id, product_id, event_id, event_name, event_timestamp, user_id, session_id, device,
     operating_system, platform, app_version, country, user_type, acquisition_channel, properties)
-SELECT 'b' || n || '-' || k, :workspace, :product, 'b' || n || '-' || k, (:names)[k],
-    :now - ((n * 7919) % 7776000) * interval '1 second' + k * interval '40 seconds', 'u' || (n * 31) % greatest(:sessions / 3, 1), 's' || n,
+SELECT 'b' || n || '-' || k, :workspace, :product, 'b' || n || '-' || k, (CAST(:names AS text[]))[k],
+    CAST(:now AS timestamptz) - ((n * 7919) % 7776000) * interval '1 second' + k * interval '40 seconds', 'u' || (n * 31) % greatest(CAST(:sessions AS int) / 3, 1), 's' || n,
     (ARRAY['mobile','desktop','tablet'])[1 + n % 3], (ARRAY['Android','iOS','Windows','macOS'])[1 + n % 4], 'web', (ARRAY['2.8.0','2.9.0'])[1 + n % 2],
     (ARRAY['US','GB','IN','DE'])[1 + n % 4], (ARRAY['new','returning'])[1 + n % 2], (ARRAY['organic','paid_search','social','email'])[1 + n % 4], '{}'::json
-FROM generate_series(1, :sessions) n CROSS JOIN generate_series(1, 7) k WHERE k <= 1 + (n * 2654435761 % 7)
+FROM generate_series(1, CAST(:sessions AS bigint)) n CROSS JOIN generate_series(1, 7) k WHERE k <= 1 + (n * 2654435761 % 7)
 """
 
 
@@ -75,6 +76,9 @@ def main() -> int:
             "weekly_cohorts_30d": lambda db: first_activity_cohorts(db, cohort_periods=4, **scope, **window),
             "retention_by_channel_60d": lambda db: segment_retention(
                 db, dimension="acquisition_channel", filters={}, start_at=now - timedelta(days=60), end_at=now, **scope),
+            "full_diagnosis_3x14d": lambda db: collect_diagnostics(
+                db, question="checkout", steps=STEPS, filters={"operating_system": "Android"}, feature_keys=[], event_names=set(STEPS), sign=-1,
+                boundary=now - timedelta(days=14), before_days=14, after_end=now, **scope),
             "overview_page": lambda db: build_overview(db, now=now, **scope),
         }
         for statistics_state in ("before_analyze", "after_analyze"):

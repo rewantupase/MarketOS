@@ -1,5 +1,7 @@
 # Work Package 3 — AI-Powered Investigation Orchestration Audit
 
+> **Historical record, superseded on 2026-12-26.** This audit describes an earlier state of the code. Many of its findings have since been fixed. [PROJECT_STATUS.md](PROJECT_STATUS.md) is the only current status document.
+
 ## Executive summary
 
 **Status: Partially implemented; Work Package 3 is not complete.**

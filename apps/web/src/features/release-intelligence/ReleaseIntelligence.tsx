@@ -1,12 +1,9 @@
 import { AlertTriangle, GitPullRequest, LoaderCircle, Rocket, Sparkles } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { NoProduct } from '../../components/ui'
 import { apiRequest } from '../../lib/api'
-
-interface Product {
-  id: string
-  name: string
-  slug: string
-}
+import { points } from '../../lib/format'
+import { useProducts } from '../../products/product-context'
 
 interface Release {
   id: string
@@ -90,24 +87,19 @@ function formatDate(value: string) {
 }
 
 export default function ReleaseIntelligence() {
-  const [products, setProducts] = useState<Product[]>([])
-  const [productId, setProductId] = useState('')
+  const { products, productId, loading } = useProducts()
+  if (!loading && products.length === 0) return <NoProduct />
+  // A new key drops the open release when the product changes.
+  return <Releases key={productId} productId={productId} />
+}
+
+function Releases({ productId }: { productId: string }) {
   const [releases, setReleases] = useState<Release[]>([])
   const [selected, setSelected] = useState<ReleaseDetail | null>(null)
   const [impact, setImpact] = useState<ImpactResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [detailLoading, setDetailLoading] = useState(false)
   const [error, setError] = useState('')
-
-  useEffect(() => {
-    apiRequest<Product[]>('/products')
-      .then((items) => {
-        setProducts(items)
-        if (items.length > 0) setProductId(items[0].id)
-        else setLoading(false)
-      })
-      .catch((requestError) => setError(requestError instanceof Error ? requestError.message : 'Unable to load products'))
-  }, [])
 
   useEffect(() => {
     if (!productId) {
@@ -138,6 +130,7 @@ export default function ReleaseIntelligence() {
     try {
       const detail = await apiRequest<ReleaseDetail>(`/releases/${releaseId}`)
       setSelected(detail)
+      if (!detail.deployments.length) return
       try {
         const comparison = await apiRequest<ImpactResult>(`/releases/${releaseId}/impact`, {
           method: 'POST',
@@ -170,23 +163,8 @@ export default function ReleaseIntelligence() {
     <div className="ri-page">
       <div className="ri-toolbar">
         <div>
-          <p>Engineering change intelligence</p>
           <h2>Release timeline</h2>
         </div>
-        <select
-          aria-label="Release product"
-          value={productId}
-          onChange={(event) => {
-            setLoading(true)
-            setProductId(event.target.value)
-            setSelected(null)
-            setImpact(null)
-          }}
-        >
-          {products.map((product) => (
-            <option key={product.id} value={product.id}>{product.name}</option>
-          ))}
-        </select>
       </div>
 
       {error && <div className="ri-error" role="alert">{error}</div>}
@@ -195,11 +173,10 @@ export default function ReleaseIntelligence() {
         <div className="ri-loading"><LoaderCircle className="spin" size={18} /> Loading releases…</div>
       ) : (
         <>
-          <div className="ri-metrics">
+          <div className="ri-metrics three">
             <article><span>Total releases</span><strong>{releases.length}</strong><small>Within current history</small></article>
             <article><span>Deployed releases</span><strong>{productionCount}</strong><small>Recorded as deployed</small></article>
             <article><span>Selected features</span><strong>{featureCount}</strong><small>For open release</small></article>
-            <article><span>Product</span><strong>{products.find((product) => product.id === productId)?.name ?? 'Product'}</strong><small>Release scope</small></article>
           </div>
 
           {releases.length === 0 ? (
@@ -286,7 +263,7 @@ export default function ReleaseIntelligence() {
                         <div className="ri-impact-metrics">
                           <div><span>Before</span><strong>{percent(impact.before.conversion_rate)}</strong><small>{impact.before.entered_users} entered</small></div>
                           <div><span>After</span><strong>{percent(impact.after.conversion_rate)}</strong><small>{impact.after.entered_users} entered</small></div>
-                          <div><span>Absolute change</span><strong>{percent(impact.absolute_change)}</strong><small>{impact.relative_change === null ? 'Relative change unavailable' : `${percent(impact.relative_change)} relative`}</small></div>
+                          <div><span>Absolute change</span><strong>{points(impact.absolute_change)}</strong><small>{impact.relative_change === null ? 'Relative change unavailable' : `${percent(impact.relative_change)} relative`}</small></div>
                         </div>
                         {impact.related_features.length > 0 && (
                           <p className="ri-impact-note">Related features: {impact.related_features.map((feature) => feature.name).join(', ')}</p>
@@ -309,7 +286,7 @@ export default function ReleaseIntelligence() {
                     ) : (
                       <section className="ri-impact ri-impact-empty">
                         <h4>Product impact context</h4>
-                        <p>No complete deployment comparison is available. A release may need a successful production deployment and sufficient event history.</p>
+                        <p>There is nothing to compare yet. This needs a successful production deployment and events before and after it.</p>
                       </section>
                     )}
                   </>
