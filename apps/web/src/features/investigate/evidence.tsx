@@ -7,7 +7,7 @@ import type { Evidence } from '../../lib/types'
 interface Side { entered_users: number; converted_users: number; conversion_rate: number }
 interface Compared { before: Side; after: Side; absolute_change: number; p_value: number; adjusted_p_value?: number; statistically_significant: boolean }
 
-const AXIS = { fontSize: 12, fill: '#5d5d66' }
+const AXIS = { fontSize: 12, fill: '#52515d' }
 const SERIES = '#5b47e0'
 const MARKER = '#17171a'
 
@@ -36,7 +36,7 @@ function DailyChart({ value }: { value: Record<string, unknown> }) {
       <figcaption>Daily conversion rate{version ? `. The line marks the ${version} deployment.` : boundary ? '. The line marks the start of the second period.' : ''}</figcaption>
       <ResponsiveContainer width="100%" height={220}>
         <LineChart data={daily} margin={{ top: 18, right: 12, left: 0, bottom: 0 }}>
-          <CartesianGrid vertical={false} stroke="#ececef" />
+          <CartesianGrid vertical={false} stroke="#e4e2ee" />
           <XAxis dataKey="day" tickFormatter={(item: string) => day(item)} tick={AXIS} tickLine={false} axisLine={{ stroke: '#d9d9de' }} minTickGap={30} />
           <YAxis tickFormatter={(item: number) => percent(item, 0)} tick={AXIS} tickLine={false} axisLine={false} width={44} />
           <Tooltip
@@ -104,7 +104,7 @@ function Anomaly({ value }: { value: Record<string, unknown> }) {
       <figcaption>Daily {words(String(value.event_name))} events. Dashed lines mark deployments just before an unusual day.</figcaption>
       <ResponsiveContainer width="100%" height={220}>
         <AreaChart data={rows} margin={{ top: 18, right: 12, left: 0, bottom: 0 }}>
-          <CartesianGrid vertical={false} stroke="#ececef" />
+          <CartesianGrid vertical={false} stroke="#e4e2ee" />
           <XAxis dataKey="day" tickFormatter={(item: string) => day(item)} tick={AXIS} tickLine={false} axisLine={{ stroke: '#d9d9de' }} minTickGap={30} />
           <YAxis tick={AXIS} tickLine={false} axisLine={false} width={44} allowDecimals={false} />
           <Tooltip

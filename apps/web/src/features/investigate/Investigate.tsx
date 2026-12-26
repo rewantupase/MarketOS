@@ -22,7 +22,8 @@ export default function Investigate() {
   const { products, productId, loading } = useProducts()
   const navigate = useNavigate()
   const location = useLocation()
-  const handedOver = (location.state as { question?: string } | null)?.question ?? ''
+  const handover = location.state as { question?: string; focus?: boolean } | null
+  const handedOver = handover?.question ?? ''
   const [question, setQuestion] = useState(handedOver)
   const [report, setReport] = useState<Report | null>(null)
   const [running, setRunning] = useState(false)
@@ -60,6 +61,8 @@ export default function Investigate() {
       <p className="ask-lead">Ask about a metric. You get an answer, the evidence for and against each explanation, and what is still unknown.</p>
       <form className="question-box" onSubmit={(event) => { event.preventDefault(); void run(question) }}>
         <textarea
+          id="question"
+          autoFocus={Boolean(handover?.focus || handedOver)}
           aria-label="Your question"
           value={question}
           maxLength={2000}

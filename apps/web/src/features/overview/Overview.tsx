@@ -2,7 +2,7 @@ import { ArrowRight } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { ErrorNote, Loading, NoProduct } from '../../components/ui'
+import { ErrorNote, NoProduct, PageSkeleton } from '../../components/ui'
 import { useApi } from '../../components/useApi'
 import { day, number, percent, points } from '../../lib/format'
 import { useProducts } from '../../products/product-context'
@@ -17,7 +17,7 @@ interface OverviewData {
   findings: Array<{ severity: 'high' | 'medium'; title: string; text: string; question: string }>
 }
 
-const AXIS = { fontSize: 12, fill: '#5d5d66' }
+const AXIS = { fontSize: 12, fill: '#52515d' }
 
 function change(metric: Metric) {
   if (metric.value === null || metric.previous === null) return 'No earlier data'
@@ -33,7 +33,7 @@ export default function Overview() {
   const { data, error } = useApi<OverviewData>(productId ? `/overview?product_id=${encodeURIComponent(productId)}` : null)
   if (!loading && products.length === 0) return <div className="page"><NoProduct /></div>
   if (error) return <div className="page"><ErrorNote>{error}</ErrorNote></div>
-  if (!data) return <Loading>Loading the overview…</Loading>
+  if (!data) return <PageSkeleton>Loading the overview…</PageSkeleton>
   if (!data.has_data) return <div className="page"><p className="quiet">This product has no events yet. Add some under Data.</p></div>
 
   return (
@@ -96,7 +96,7 @@ function DailyLine({ title, name, field, data }: { title: string; name: string; 
     <figure className="chart card"><figcaption>{title}</figcaption>
       <ResponsiveContainer width="100%" height={230}>
         <LineChart data={data.daily.slice(0, -1)} margin={{ top: 20, right: 14, left: 0, bottom: 0 }}>
-          <CartesianGrid vertical={false} stroke="#ececef" />
+          <CartesianGrid vertical={false} stroke="#e4e2ee" />
           <XAxis dataKey="day" tickFormatter={(item: string) => day(item)} tick={AXIS} tickLine={false} axisLine={{ stroke: '#d9d9de' }} minTickGap={34} />
           <YAxis tick={AXIS} tickLine={false} axisLine={false} width={40} allowDecimals={false} />
           <Tooltip labelFormatter={(item) => day(String(item), { weekday: 'short', month: 'short', day: 'numeric' })} formatter={(item) => [number(Number(item)), name]} />

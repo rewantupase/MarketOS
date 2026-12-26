@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { ErrorNote, Loading, NoProduct } from '../../components/ui'
+import { ErrorNote, Loading, NoProduct, PageSkeleton } from '../../components/ui'
 import { useApi } from '../../components/useApi'
 import { apiRequest } from '../../lib/api'
 import { day, message, words } from '../../lib/format'
@@ -32,7 +32,7 @@ export default function Experiments() {
   const [selectedId, setSelectedId] = useState('')
   if (!loading && products.length === 0) return <div className="page"><NoProduct /></div>
   if (list.error) return <div className="page"><ErrorNote>{list.error}</ErrorNote></div>
-  if (!list.data) return <Loading>Loading experiments…</Loading>
+  if (!list.data) return <PageSkeleton>Loading experiments…</PageSkeleton>
   if (list.data.length === 0) return <div className="page"><p className="quiet">This product has no experiments. Add them through the API.</p></div>
   const selected = list.data.find((item) => item.id === selectedId) ?? list.data[0]
   return (

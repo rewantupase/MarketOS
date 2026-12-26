@@ -8,6 +8,15 @@ export function Loading({ children }: { children: ReactNode }) {
   return <div className="pi-loading" role="status"><LoaderCircle className="spin" size={18} /> {children}</div>
 }
 
+/** Holds a page's shape while its data loads, so nothing jumps when it arrives. */
+export function PageSkeleton({ children }: { children: ReactNode }) {
+  return (
+    <div className="page skeleton" role="status"><span className="visually-hidden">{children}</span>
+      <div className="tiles" aria-hidden="true"><i /><i /><i /><i /></div><i className="tall" aria-hidden="true" /><i className="tall" aria-hidden="true" />
+    </div>
+  )
+}
+
 export function ErrorNote({ children }: { children: ReactNode }) {
   return children ? <div className="ri-error" role="alert">{children}</div> : null
 }

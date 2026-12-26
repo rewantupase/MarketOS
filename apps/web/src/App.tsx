@@ -1,13 +1,14 @@
 import {
   Activity, BadgeCheck, BarChart3, Database, FlaskConical, Gauge, History, LogOut, Menu, MessageSquareText, Rocket, Search, X,
 } from 'lucide-react'
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { BrowserRouter, Link, MemoryRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { AuthPage } from './auth/AuthPage'
 import { AuthProvider } from './auth/AuthContext'
 import { useAuth } from './auth/useAuth'
 import { ProtectedRoute } from './auth/ProtectedRoute'
-import { Loading } from './components/ui'
+import { Scene } from './components/Scene'
+import { PageSkeleton } from './components/ui'
 import Investigate from './features/investigate/Investigate'
 import { inBrowserDemo } from './lib/env'
 import { message } from './lib/format'
@@ -37,6 +38,8 @@ const navigation = [
   { path: '/data', label: 'Data', icon: Database },
 ]
 
+const MOD = /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘' : 'Ctrl'
+
 function AppShell() {
   const { user, logout } = useAuth()
   const { products, productId, select } = useProducts()
@@ -45,6 +48,21 @@ function AppShell() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const title = pathname.startsWith('/investigations/') ? 'Report' : navigation.find((item) => item.path === pathname)?.label ?? 'MarketOS'
+
+  useEffect(() => { if (window.scrollY > 0) window.scrollTo(0, 0) }, [pathname])
+  useEffect(() => { document.title = title === 'MarketOS' ? title : `${title} · MarketOS` }, [title])
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return
+      event.preventDefault()
+      const box = document.getElementById('question')
+      if (box) box.focus()
+      else navigate('/', { state: { focus: true } })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [navigate])
 
   async function handleLogout() {
     setLogoutError('')
@@ -58,6 +76,7 @@ function AppShell() {
 
   return (
     <div className="app-shell">
+      <div className="frost"><Scene frosted /></div>
       <a className="skip-link" href="#content">Skip to content</a>
       <aside className={open ? 'sidebar open' : 'sidebar'}>
         <div className="brand">
@@ -84,7 +103,7 @@ function AppShell() {
         <header className="topbar">
           <h1>{title}</h1>
           <div className="topbar-tools">
-          {pathname !== '/' && <Link className="ask-link" to="/"><span className="round"><Search size={17} aria-hidden="true" /></span> Ask a question</Link>}
+          {pathname !== '/' && <Link className="ask-link" to="/" state={{ focus: true }} aria-keyshortcuts="Control+K Meta+K"><span className="round"><Search size={17} aria-hidden="true" /></span> Ask a question <kbd aria-hidden="true">{MOD} K</kbd></Link>}
           {products.length > 0 && (
             <label className="product-switch"><span>Product</span>
               <select value={productId} onChange={(event) => select(event.target.value)}>
@@ -95,7 +114,8 @@ function AppShell() {
           </div>
         </header>
         {logoutError && <p className="shell-error" role="alert">{logoutError}</p>}
-        <Suspense fallback={<Loading>Loading…</Loading>}>
+        <div className="view" key={pathname}>
+        <Suspense fallback={<PageSkeleton>Loading…</PageSkeleton>}>
           <Routes>
             <Route index element={<Investigate />} />
             <Route path="overview" element={<Overview />} />
@@ -110,6 +130,7 @@ function AppShell() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </Suspense>
+        </div>
       </main>
     </div>
   )
@@ -131,6 +152,7 @@ const Router = inBrowserDemo ? MemoryRouter : BrowserRouter
 export default function App() {
   return (
     <Router>
+      <Scene />
       <AuthProvider>
         <ApplicationRoutes />
       </AuthProvider>
